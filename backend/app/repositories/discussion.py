@@ -1,5 +1,6 @@
 """Transactional PostgreSQL repository; no pipeline imports SQLAlchemy."""
 
+from decimal import Decimal
 from uuid import uuid4
 from datetime import datetime, timezone
 from sqlalchemy import select
@@ -10,6 +11,7 @@ from backend.app.models import (
     Utterance,
     IntentClassification,
     PipelineResult,
+    LongTermEthics,
 )
 
 
@@ -20,7 +22,7 @@ class DiscussionRepository:
     async def ensure_turn(self, db, turn):
         await db.execute(
             insert(Session)
-            .values(id=turn.session_id, started_at=turn.started_at, metadata={})
+            .values(id=turn.session_id, started_at=turn.started_at, metadata_={})
             .on_conflict_do_nothing()
         )
         await db.execute(
@@ -82,12 +84,51 @@ class DiscussionRepository:
                 },
             )
 
-    async def save_result(self, db, turn, result):
-        await db.execute(
+    async def save_result(self, db, turn, result, audit=None):
+        row_id = await db.scalar(
             insert(PipelineResult)
             .values(utterance_id=turn.utterance_id, **result)
             .on_conflict_do_nothing(index_elements=["id"])
+            .returning(PipelineResult.id)
         )
+        assessment = result["output"].get("ethical_evaluation")
+        decision_trail = result["output"].get("decision_trail")
+        if audit is not None and row_id is not None and assessment is not None:
+            await audit.append(
+                db,
+                turn.session_id,
+                "ethics_evaluated",
+                {
+                    "session_id": str(turn.session_id),
+                    "utterance_id": str(turn.utterance_id),
+                    "result_id": str(row_id),
+                    "assessment": assessment,
+                    **({"decision_trail": decision_trail} if decision_trail is not None else {}),
+                },
+            )
+
+    async def save_unclassified_assessment(self, db, turn, assessment, audit, *, decision_trail=None):
+        """Store the assessment even if no valid intent label was available."""
+        score = assessment.get("ethical_score")
+        row_id = await db.scalar(
+            insert(LongTermEthics)
+            .values(
+                id=uuid4(),
+                utterance_id=turn.utterance_id,
+                ethical_score=Decimal(str(score)) if score is not None else None,
+                dimensions=assessment,
+            )
+            .on_conflict_do_nothing(index_elements=["utterance_id"])
+            .returning(LongTermEthics.id)
+        )
+        if row_id is not None:
+            await audit.append(db, turn.session_id, "ethics_evaluated", {
+                "session_id": str(turn.session_id),
+                "utterance_id": str(turn.utterance_id),
+                "result_id": None,
+                "assessment": assessment,
+                **({"decision_trail": decision_trail} if decision_trail is not None else {}),
+            })
 
     async def utterances(self, session_id, limit=100, offset=0):
         async with self.database.session_factory() as db:

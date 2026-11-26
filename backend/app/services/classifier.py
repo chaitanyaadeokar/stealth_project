@@ -1,9 +1,13 @@
 """Intent classifier using the configured Groq model and validated JSON output."""
 
 import json
+import logging
 import time
 from pydantic import BaseModel, Field
+from backend.app.core.system_log import log_output
 from backend.app.schemas.discussion import Intent, Classification
+
+logger = logging.getLogger(__name__)
 
 
 class IntentOutput(BaseModel):
@@ -23,6 +27,7 @@ class IntentClassifier:
         response = await self.client.chat.completions.create(
             model=self.model,
             temperature=0,
+            max_completion_tokens=400,
             response_format={"type": "json_object"},
             messages=[
                 {
@@ -39,16 +44,27 @@ class IntentClassifier:
                 {
                     "role": "user",
                     "content": json.dumps(
-                        {"context": context, "utterance": turn.raw_text}
+                        {"context": [
+                            {**item, "text": item["text"][:400]} for item in context[-4:]
+                        ], "utterance": turn.raw_text}
                     ),
                 },
             ],
         )
         raw = json.loads(response.choices[0].message.content)
         output = IntentOutput.model_validate(raw)
-        return Classification(
+        classification = Classification(
             **output.model_dump(),
             model_version=self.model,
             raw_output={"prediction": raw, "response_id": response.id},
             latency_ms=(time.perf_counter() - started) * 1000,
         )
+        log_output(
+            logger, "intent_classification_output", utterance_id=turn.utterance_id,
+            output={
+                "intent": classification.intent, "confidence": classification.confidence,
+                "model": classification.model_version, "response_id": response.id,
+                "latency_ms": round(classification.latency_ms, 2),
+            },
+        )
+        return classification

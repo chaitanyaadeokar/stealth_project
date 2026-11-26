@@ -2,9 +2,17 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
+from backend.app.core.system_log import log_output
 from backend.app.services.audit import AuditService
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class UnclassifiedAssessment:
+    data: dict
+    decision_trail: dict | None = None
 
 
 class PersistenceService:
@@ -36,6 +44,9 @@ class PersistenceService:
             )
             return False
 
+    def submit_assessment(self, turn, assessment, *, decision_trail=None) -> bool:
+        return self.submit(turn=turn, result=UnclassifiedAssessment(assessment, decision_trail))
+
     async def _write(self, job):
         turn, classification, result, legacy = job
         async with self.repository.database.session_factory() as db:
@@ -50,12 +61,24 @@ class PersistenceService:
                         await self.repository.save_classification(
                             db, turn, classification, self.audit
                         )
-                    if result is not None:
-                        await self.repository.save_result(db, turn, result)
+                    if isinstance(result, UnclassifiedAssessment):
+                        await self.repository.save_unclassified_assessment(
+                            db, turn, result.data, self.audit, decision_trail=result.decision_trail
+                        )
+                    elif result is not None:
+                        await self.repository.save_result(db, turn, result, self.audit)
+        log_output(
+            logger, "database_transaction_committed",
+            utterance_id=turn.utterance_id if turn else getattr(legacy, "source_event_id", None) or getattr(legacy, "event_id", None),
+            result_id=result.get("id") if isinstance(result, dict) else None,
+            classification_saved=classification is not None,
+            assessment_only=isinstance(result, UnclassifiedAssessment),
+            legacy_event=getattr(legacy, "type", None),
+        )
         # This callback only enqueues a cache update, after the transaction commits.
         if turn is not None and self.memory is not None:
             self.memory.committed(turn)
-        if result is not None and self.promotion is not None:
+        if isinstance(result, dict) and self.promotion is not None:
             self.promotion.result_committed(result["id"])
 
     async def _run(self):

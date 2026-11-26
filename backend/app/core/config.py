@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     hf_token: str | None = Field(default=None, repr=False)
     modernbert_model_name: str = "MoritzLaurer/ModernBERT-base-zeroshot-v2.0"
     groq_api_key: str | None = Field(default=None, repr=False)
+    groq_fallback_api_key: str | None = Field(default=None, repr=False)
+    hf_token: str | None = Field(default=None, repr=False)
+    hf_fallback_model: str = "openai/gpt-oss-120b"
     groq_model: str = "openai/gpt-oss-120b"
     llm_timeout_sec: float = Field(default=30.0, gt=0)
     conversation_db: str = "data/sessions.sqlite3"
@@ -35,6 +38,8 @@ class Settings(BaseSettings):
     speech_rms_threshold: float = Field(default=0.006, ge=0)
     max_utterance_sec: float = Field(default=30.0, gt=0)
     intent_model: str | None = None
+    ethics_model: str | None = None
+    ethics_timeout_sec: float = Field(default=12.0, gt=0)
     context_window_turns: int = Field(default=20, ge=1, le=100)
     context_max_sessions: int = Field(default=100, ge=1)
     orchestration_queue_size: int = Field(default=100, ge=1)

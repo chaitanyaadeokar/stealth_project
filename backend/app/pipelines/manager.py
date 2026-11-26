@@ -5,7 +5,12 @@ import logging
 from collections import defaultdict
 
 from backend.app.core.config import Settings
-from backend.app.pipelines.whisper_pipeline import WhisperPipeline
+from backend.app.core.system_log import log_output
+from backend.app.pipelines.whisper_pipeline import (
+    WhisperModelResource,
+    WhisperPipeline,
+    configure_reasoning,
+)
 from backend.app.pipelines.worker import PipelineStatus, PipelineWorker
 from backend.app.schemas.events import LiveEvent
 from backend.app.services.transcripts import TranscriptService
@@ -32,13 +37,16 @@ class PipelineManager:
         self._event_history: list[LiveEvent] = []
         self._partial_events: dict[int, LiveEvent] = {}
         self._subscribers: dict[int, set[asyncio.Queue[LiveEvent]]] = defaultdict(set)
+        self._audio_sources: set[int] = set()
+        self._settings = settings
         self._workers = self._create_workers(settings)
 
     def _create_workers(self, settings: Settings) -> dict[int, PipelineWorker]:
         """Create one fresh pipeline and worker for each microphone."""
         workers = {}
+        model = WhisperModelResource(settings)
         for microphone_id in MICROPHONE_IDS:
-            pipeline = WhisperPipeline(microphone_id, settings)
+            pipeline = WhisperPipeline(microphone_id, settings, model)
             pipeline.set_event_publisher(self.publish)
             if self._orchestration is not None:
                 pipeline.set_final_handler(self._orchestration.enqueue)
@@ -52,6 +60,7 @@ class PipelineManager:
 
     def start_workers(self) -> None:
         """Launch the long-running task for every worker."""
+        configure_reasoning(self._settings)
         for worker in self._workers.values():
             worker.launch()
 
@@ -64,8 +73,23 @@ class PipelineManager:
         """Persist an event where appropriate and fan it out to clients."""
         self._remember(event)
         await self._persist_event(event)
-        for queue in self._queues_for(event.mic_id):
-            self._offer_event(queue, event)
+        subscribers = self._queues_for(event.mic_id)
+        delivered = 0
+        for queue in subscribers:
+            delivered += self._offer_event(queue, event)
+        if event.type != "transcript.partial":
+            log_output(
+                logger, "live_event_published",
+                event_type=event.type, event_id=event.event_id,
+                utterance_id=event.source_event_id or event.event_id, mic_id=event.mic_id,
+                subscribers=len(subscribers), queued_subscribers=delivered,
+                output={
+                    "text": event.text,
+                    "audio_trace": event.audio_trace,
+                    "ethical_evaluation": event.ethical_evaluation,
+                    "decision_trail": event.decision_trail,
+                },
+            )
 
     async def _persist_event(self, event: LiveEvent) -> None:
         """Persist without allowing database errors to interrupt live delivery."""
@@ -78,8 +102,10 @@ class PipelineManager:
         if event.type == "transcript.partial":
             self._partial_events[event.mic_id] = event
             return
-        if event.type == "transcript.final":
-            self._partial_events.pop(event.mic_id, None)
+        if event.type in {"transcript.final", "transcript.discarded"}:
+            partial = self._partial_events.get(event.mic_id)
+            if partial and partial.event_id == event.event_id:
+                self._partial_events.pop(event.mic_id)
         self._event_history.append(event)
         del self._event_history[:-EVENT_HISTORY_LIMIT]
 
@@ -91,11 +117,12 @@ class PipelineManager:
         ]
 
     @staticmethod
-    def _offer_event(queue: asyncio.Queue[LiveEvent], event: LiveEvent) -> None:
+    def _offer_event(queue: asyncio.Queue[LiveEvent], event: LiveEvent) -> bool:
         if queue.full():
             logger.warning("Dropping live event because a client is too slow")
-            return
+            return False
         queue.put_nowait(event)
+        return True
 
     def subscribe(self, stream_id: int) -> asyncio.Queue[LiveEvent]:
         """Register one client for a microphone or the combined stream (zero)."""
@@ -116,16 +143,30 @@ class PipelineManager:
         """Remove a disconnected client from its stream."""
         self._subscribers[stream_id].discard(queue)
 
+    def claim_audio_source(self, microphone_id: int) -> bool:
+        if microphone_id in self._audio_sources:
+            return False
+        self._audio_sources.add(microphone_id)
+        return True
+
+    async def release_audio_source(self, microphone_id: int) -> None:
+        try:
+            await self._worker_for(microphone_id).abort()
+        finally:
+            self._audio_sources.discard(microphone_id)
+
     def start(self, microphone_id: int) -> PipelineStatus:
         """Start one microphone pipeline."""
         worker = self._worker_for(microphone_id)
         worker.start()
+        log_output(logger, "microphone_started", mic_id=microphone_id, status=worker.status)
         return worker.status
 
     async def stop(self, microphone_id: int) -> PipelineStatus:
         """Pause one microphone pipeline."""
         worker = self._worker_for(microphone_id)
         await worker.stop()
+        log_output(logger, "microphone_stopped", mic_id=microphone_id, status=worker.status)
         return worker.status
 
     def status(self, microphone_id: int) -> PipelineStatus:

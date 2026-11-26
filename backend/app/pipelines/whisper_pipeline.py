@@ -2,10 +2,11 @@
 
 import asyncio
 import logging
-import re
+import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
 from datetime import datetime, timezone
+from math import isfinite
 from uuid import uuid4
 
 import numpy as np
@@ -16,17 +17,45 @@ from backend.app.pipelines.base import Pipeline
 from backend.app.schemas.events import LiveEvent
 
 logger = logging.getLogger(__name__)
-SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?。！？])\s+")
+
+
+class WhisperModelResource:
+    """Load one model per manager and serialize inference across microphones."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.model: Any | None = None
+        self.lock = threading.Lock()
+
+    def get(self) -> Any:
+        # Called under the inference lock.
+        if self.model is None:
+            settings = self.settings
+            logger.info("stage=whisper_loading model=%s", settings.whisper_model)
+            self.model = live_whisper.create_whisper_model(
+                model_size=settings.whisper_model,
+                device=None if settings.whisper_device == "auto" else settings.whisper_device,
+                compute_type=settings.whisper_compute_type,
+            )
+            logger.info("stage=whisper_ready model=%s", settings.whisper_model)
+        return self.model
+
+
+def configure_reasoning(settings: Settings) -> None:
+    live_whisper.configure_llm(settings.groq_api_key, settings.groq_model)
 
 
 class WhisperPipeline(Pipeline):
     """Transcribe the active utterance and analyze it once after finalization."""
 
-    def __init__(self, microphone_id: int, settings: Settings) -> None:
+    def __init__(
+        self, microphone_id: int, settings: Settings, model: WhisperModelResource | None = None
+    ) -> None:
         self._microphone_id = microphone_id
         self._settings = settings
-        self._model: Any | None = None
+        self._model = model or WhisperModelResource(settings)
         self._last_partial = ""
+        self._partial_revision = 0
         self._utterance_id = uuid4().hex
         self._utterance_timestamp = None
         self._publish_event: Callable[[LiveEvent], Awaitable[None]] | None = None
@@ -41,89 +70,91 @@ class WhisperPipeline(Pipeline):
     ) -> None:
         self._publish_event = callback
 
-    async def start(self) -> None:
-        live_whisper.configure_llm(
-            self._settings.groq_api_key, self._settings.groq_model
-        )
-        self._model = await asyncio.to_thread(self._create_legacy_model)
-
-    def _create_legacy_model(self) -> Any:
-        device = (
-            None
-            if self._settings.whisper_device == "auto"
-            else self._settings.whisper_device
-        )
-        return live_whisper.create_whisper_model(
-            model_size=self._settings.whisper_model,
-            device=device,
-            compute_type=self._settings.whisper_compute_type,
-        )
-
     async def process(self, chunk: Any) -> list[LiveEvent]:
-        """Return a replacement for the currently visible partial transcript."""
-        return await self._process_audio(chunk, beam_size=1)
-
-    async def process_final(self, chunk: Any) -> list[LiveEvent]:
-        """Decode a completed utterance more accurately than a live partial."""
-        return await self._process_audio(
-            chunk, beam_size=self._settings.whisper_final_beam_size
-        )
-
-    async def _process_audio(self, chunk: Any, beam_size: int) -> list[LiveEvent]:
         if self._utterance_timestamp is None:
             self._utterance_timestamp = datetime.now(timezone.utc)
-        audio = np.frombuffer(chunk, dtype=np.float32)
-        if audio.size == 0:
-            return []
-        segments = await asyncio.to_thread(self._transcribe, audio, beam_size)
-        text = " ".join(
-            segment.text.strip() for segment in segments if segment.text.strip()
-        ).strip()
-        if self._settings.whisper_language == "hinglish" and text:
-            text = live_whisper.devanagari_to_hinglish(text)
+        text = await self._decode(chunk, beam_size=1)
         if not text or text == self._last_partial:
             return []
         self._last_partial = text
-        return [
-            self._event("transcript.partial", text).model_copy(
-                update={
-                    "event_id": self._utterance_id,
-                    "timestamp": self._utterance_timestamp,
-                }
+        self._partial_revision += 1
+        return [self._transcript_event("transcript.partial", text)]
+
+    async def process_final(self, chunk: Any) -> list[LiveEvent]:
+        if self._utterance_timestamp is None:
+            self._utterance_timestamp = datetime.now(timezone.utc)
+        try:
+            text = await self._decode(chunk, self._settings.whisper_final_beam_size)
+        except Exception:
+            logger.exception(
+                "stage=final_decode_failed mic_id=%s utterance_id=%s",
+                self._microphone_id, self._utterance_id,
             )
-        ]
+            return await self.discard_pending()
+        if not text:
+            return await self.discard_pending()
+        event = self._transcript_event("transcript.final", text)
+        self._reset()
+        return [event]
 
-    def _transcribe(self, audio: np.ndarray, beam_size: int) -> list[Any]:
-        if self._model is None:
-            raise RuntimeError("Whisper model is not loaded")
-        segments, _ = live_whisper.transcribe_audio(
-            model=self._model,
-            audio=audio,
-            language_mode=self._settings.whisper_language,
-            task=self._settings.whisper_task,
-            beam_size=beam_size,
-            initial_prompt=self._settings.whisper_initial_prompt,
+    async def discard_pending(self) -> list[LiveEvent]:
+        logger.debug(
+            "stage=utterance_discarded mic_id=%s utterance_id=%s",
+            self._microphone_id, self._utterance_id,
         )
-        return segments
+        events = (
+            [self._transcript_event("transcript.discarded", "")]
+            if self._last_partial else []
+        )
+        self._reset()
+        return events
 
-    async def finalize_pending(self) -> list[LiveEvent]:
-        """Convert the current partial into exactly one finalized sentence."""
-        if not self._last_partial:
-            return []
-        text, self._last_partial = self._last_partial, ""
-        sentences = [part.strip() for part in SENTENCE_BOUNDARY.split(text)]
-        events = [
-            self._event("transcript.final", sentence)
-            for sentence in sentences
-            if sentence
-        ]
-        for index, event in enumerate(events):
-            event.timestamp = self._utterance_timestamp or event.timestamp
-            if index == 0:
-                event.event_id = self._utterance_id
+    def _reset(self) -> None:
+        self._last_partial = ""
+        self._partial_revision = 0
         self._utterance_id = uuid4().hex
         self._utterance_timestamp = None
-        return events
+
+    def _transcript_event(self, event_type: str, text: str) -> LiveEvent:
+        return self._event(event_type, text).model_copy(update={
+            "event_id": self._utterance_id,
+            "revision": self._partial_revision,
+            "timestamp": self._utterance_timestamp,
+        })
+
+    async def _decode(self, chunk: Any, beam_size: int) -> str:
+        audio = np.frombuffer(chunk, dtype="<f4")
+        logger.debug(
+            "stage=audio_decode mic_id=%s utterance_id=%s samples=%s beam_size=%s",
+            self._microphone_id, self._utterance_id, audio.size, beam_size,
+        )
+        if not audio.size:
+            return ""
+        segments = await asyncio.to_thread(self._transcribe, audio, beam_size)
+        text = " ".join(segment.text.strip() for segment in segments if segment.text.strip())
+        if self._settings.whisper_language == "hinglish" and text:
+            text = live_whisper.devanagari_to_hinglish(text)
+        return text if any(character.isalnum() for character in text) else ""
+
+    def _transcribe(self, audio: np.ndarray, beam_size: int) -> list[Any]:
+        with self._model.lock:
+            segments, info = live_whisper.transcribe_audio(
+                model=self._model.get(),
+                audio=audio,
+                language_mode=self._settings.whisper_language,
+                task=self._settings.whisper_task,
+                beam_size=beam_size,
+                initial_prompt=self._settings.whisper_initial_prompt,
+            )
+        if info.duration_after_vad < 0.15:
+            return []
+        # Faster-Whisper's internal silence check can retain high-probability
+        # silence when the decoder is confident in its generated text.
+        return [
+            segment for segment in segments
+            if isfinite(segment.avg_logprob) and segment.avg_logprob >= -1.0
+            and segment.no_speech_prob < 0.6 and segment.compression_ratio <= 2.4
+        ]
 
     async def on_final(self, event: LiveEvent) -> None:
         """Start analysis only after the finalized transcript was published."""
@@ -157,7 +188,7 @@ class WhisperPipeline(Pipeline):
                     "error",
                     "Reasoning timed out; live transcription is still running.",
                     source_text=statement,
-                )
+                ).model_copy(update={"source_event_id": source.event_id})
             )
         except Exception as error:
             logger.exception("Reasoning failed for microphone %s", self._microphone_id)
@@ -166,7 +197,7 @@ class WhisperPipeline(Pipeline):
                     "error",
                     f"Reasoning unavailable: {error}",
                     source_text=statement,
-                )
+                ).model_copy(update={"source_event_id": source.event_id})
             )
 
     async def _publish(self, event: LiveEvent) -> None:

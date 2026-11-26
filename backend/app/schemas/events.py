@@ -10,7 +10,8 @@ class LiveEvent(BaseModel):
     """One transcript, reasoning, status, or error event."""
 
     type: Literal[
-        "transcript.partial", "transcript.final", "reasoning", "status", "error"
+        "transcript.partial", "transcript.final", "transcript.discarded",
+        "reasoning", "ethics.assessed", "status", "error"
     ]
     mic_id: int
     text: str
@@ -21,3 +22,7 @@ class LiveEvent(BaseModel):
     source_text: str | None = None
     event_id: str = Field(default_factory=lambda: uuid4().hex)
     source_event_id: str | None = None
+    revision: int = 0
+    ethical_evaluation: dict | None = None
+    audio_trace: dict | None = None
+    decision_trail: dict | None = None

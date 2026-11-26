@@ -2,8 +2,12 @@
 
 import asyncio
 import json
+import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from backend.app.core.system_log import log_output
 from backend.app.pipelines.manager import PipelineManager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 VALID_STREAM_IDS = (0, 1, 2)
@@ -16,8 +20,19 @@ async def microphone_socket(websocket: WebSocket, mic_id: int) -> None:
     if mic_id not in VALID_STREAM_IDS:
         await websocket.close(code=1008)
         return
-    await websocket.accept()
     manager: PipelineManager = websocket.app.state.pipeline_manager
+    owns_audio = mic_id in MICROPHONE_IDS
+    if owns_audio and not manager.claim_audio_source(mic_id):
+        logger.warning('stage=websocket_rejected mic_id=%s reason=source_in_use', mic_id)
+        await websocket.close(code=1008)
+        return
+    try:
+        await websocket.accept()
+    except BaseException:
+        if owns_audio:
+            await manager.release_audio_source(mic_id)
+        raise
+    log_output(logger, "websocket_connected", stream_id=mic_id, audio_source=owns_audio)
     event_queue = manager.subscribe(mic_id)
     send_lock = asyncio.Lock()
 
@@ -45,7 +60,7 @@ async def microphone_socket(websocket: WebSocket, mic_id: int) -> None:
                 command = json.loads(text)
             except json.JSONDecodeError:
                 continue
-            if command.get("action") == "flush":
+            if isinstance(command, dict) and command.get("action") == "flush":
                 await manager.flush_audio(mic_id)
                 async with send_lock:
                     await websocket.send_json(
@@ -60,3 +75,7 @@ async def microphone_socket(websocket: WebSocket, mic_id: int) -> None:
     finally:
         sender_task.cancel()
         manager.unsubscribe(mic_id, event_queue)
+        if owns_audio:
+            await manager.release_audio_source(mic_id)
+        await asyncio.gather(sender_task, return_exceptions=True)
+        log_output(logger, "websocket_disconnected", stream_id=mic_id)

@@ -12,6 +12,8 @@
 </section>
 <p id="error" role="alert" hidden></p>
 <p><a class="back" href="/live" target="_blank" rel="noopener">View both microphones (new tab)</a></p>
-<section class="panels"><div><h2>Transcript</h2><div id="transcript"></div></div><div><h2>Reasoning</h2><div id="reasoning"></div></div></section>
-<script type="module" src="/static/js/mic-client.js" data-mic="{{ microphone_id }}"></script>
+<section class="panels"><div><h2>Transcript</h2><div id="transcript"></div></div><div><h2>AI Comments</h2><div id="reasoning"></div></div></section>
+<script src="/static/js/decision-trail.js?v=scoring-2"></script>
+<script src="/static/js/comment-markdown.js?v=panel-response-3"></script>
+<script type="module" src="/static/js/mic-client.js?v=scoring-2" data-mic="{{ microphone_id }}"></script>
 {% endblock %}

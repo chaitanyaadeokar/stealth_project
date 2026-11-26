@@ -168,15 +168,19 @@ class ShortTermMemoryService:
                 turn.session_id,
             )
 
-    async def window(self, session_id):
+    async def window(self, session_id, *, trace=None):
         try:
             cached = await self.store.get_window(session_id)
             if cached is not None:
+                if trace is not None:
+                    trace["source"] = "memcached"
                 return cached
         except Exception:
             logger.warning(
                 "Short-term window read failed; using PostgreSQL", exc_info=True
             )
+        if trace is not None:
+            trace["source"] = "postgresql"
         turns = await asyncio.wait_for(
             self.repository.memory_window(
                 session_id, self.settings.context_window_turns

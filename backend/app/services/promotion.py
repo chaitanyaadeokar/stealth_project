@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from urllib.parse import urlparse
+from backend.app.core.system_log import log_output
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,25 @@ class MemoryPromotionService:
                 records.append(record)
         return records
 
+    async def discussion_context(self, turn):
+        claims, decisions = await self.repository.prior_discussion(turn)
+        records = [
+            {"kind": "claim", "text": claim[:420], "verification": status,
+             "utterance_id": str(utterance_id), "sources": sources or []}
+            for claim, status, utterance_id, sources in claims
+        ]
+        for decision, rationale, utterance_id in decisions:
+            if decision == "speaker_commitment":
+                records.append({"kind": "speaker_commitment", "text": rationale[:420], "utterance_id": str(utterance_id)})
+            else:
+                records.append({
+                    "kind": "prior_ai_intervention",
+                    "text": rationale[:420],
+                    "decision": decision[:120],
+                    "utterance_id": str(utterance_id),
+                })
+        return records
+
     async def promote_result(self, result_id, force=False):
         async with self.repository.database.session_factory() as db:
             async with db.begin():
@@ -96,12 +116,17 @@ class MemoryPromotionService:
                     return
                 output = result.output
                 text = output.get("text", "")
+                commitment = output.get("speaker_commitment")
+                speaker_commitment = (
+                    commitment.get("text", "") if isinstance(commitment, dict) else ""
+                )
                 explicit = output.get("important") is True or isinstance(
                     output.get("decision"), str
                 )
                 important = (
                     result.pipeline == "fact_claim"
                     or explicit
+                    or bool(speaker_commitment)
                     or (
                         classification is not None
                         and classification.confidence
@@ -117,14 +142,25 @@ class MemoryPromotionService:
                     await self.repository.add_evidence(
                         db, turn, result, claim, status, sources
                     )
-                if isinstance(text, str) and text.strip():
+                if speaker_commitment:
+                    await self.repository.add_decision(
+                        db, turn, result, "speaker_commitment", speaker_commitment
+                    )
+                elif isinstance(text, str) and text.strip():
                     decision = (
                         output.get("decision")
                         if isinstance(output.get("decision"), str)
                         else "response_generated"
                     )
                     await self.repository.add_decision(db, turn, result, decision, text)
-                await self.repository.add_ethics_placeholder(db, turn.id)
+                await self.repository.add_ethics(
+                    db, turn.id, output.get("ethical_evaluation")
+                )
+        log_output(
+            logger, "long_term_promotion_committed", utterance_id=turn.id,
+            session_id=turn.session_id, result_id=result_id, claim=result.pipeline == "fact_claim",
+            decision=bool(speaker_commitment or text), assessment=output.get("ethical_evaluation") is not None,
+        )
 
     async def _perform(self, job):
         kind, identifier = job

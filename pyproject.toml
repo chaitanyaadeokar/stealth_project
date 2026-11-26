@@ -27,6 +27,7 @@ dependencies = [
   "numpy",
   "tiktoken",
   "torch",
+  "pyannote.audio",
   "tqdm",
   "triton>=2; (platform_machine=='x86_64' and sys_platform=='linux') or sys_platform=='linux2'",
   "asyncpg>=0.32.0",

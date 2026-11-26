@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.app.api.routes import mics, pages, ws, discussion
 from backend.app.core.config import get_settings
 from backend.app.core.database import Database
+from backend.app.core.system_log import configure_system_log, log_output
 from backend.app.pipelines.manager import PipelineManager
 from backend.app.services.transcripts import TranscriptService
 from backend.app.repositories.discussion import DiscussionRepository
@@ -15,8 +16,10 @@ from backend.app.services.persistence import PersistenceService
 from backend.app.services.context import ConversationContextManager
 from backend.app.services.classifier import IntentClassifier
 from backend.app.services.orchestration import OrchestrationEngine
+from backend.app.services.ethical_evaluation import EthicalEvaluationService
 from backend.app.pipelines.discussion import build_pipelines
-from openai import AsyncOpenAI
+from backend.app.services.groq_client import GroqClient
+from backend.app.services.panel_response import PanelistAgentIntegrator, ResponseGenerator
 from backend.app.memory.short_term import (
     MemcachedShortTermStore,
     ShortTermMemoryService,
@@ -25,19 +28,15 @@ from backend.app.repositories.long_term import LongTermMemoryRepository
 from backend.app.services.promotion import MemoryPromotionService
 
 
-def configure_logging(level: str) -> None:
-    """Configure concise application logging once at startup."""
-    logging.basicConfig(
-        level=getattr(logging, level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Create and clean up shared services for the application."""
     settings = get_settings()
-    configure_logging(settings.log_level)
+    configure_system_log(settings)
+    logger.info("stage=application_starting")
     app.state.database = Database(settings)
     app.state.discussion_repository = DiscussionRepository(app.state.database)
     memory = ShortTermMemoryService(
@@ -49,22 +48,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     persistence = PersistenceService(
         app.state.discussion_repository, settings, memory, promotion
     )
-    client = (
-        AsyncOpenAI(
-            api_key=settings.groq_api_key,
-            base_url="https://api.groq.com/openai/v1",
-            timeout=settings.llm_timeout_sec,
-            max_retries=0,
-        )
-        if settings.groq_api_key
-        else None
-    )
+    client = GroqClient(settings) if settings.groq_api_key else None
     orchestration = OrchestrationEngine(
         ConversationContextManager(persistence, settings, memory),
         IntentClassifier(client, settings),
         build_pipelines(client, settings),
         persistence,
         settings,
+        ethics=EthicalEvaluationService(client, settings),
+        long_term=promotion,
+        response_generator=ResponseGenerator(client, settings),
+        integrator=PanelistAgentIntegrator(client, settings.groq_model),
     )
     app.state.orchestration = orchestration
     app.state.persistence = persistence
@@ -79,9 +73,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     persistence.start()
     orchestration.start()
     app.state.pipeline_manager.start_workers()
+    log_output(logger, "application_ready", session_id=orchestration.session_id)
     try:
         yield
     finally:
+        logger.info("stage=application_stopping")
         await app.state.pipeline_manager.shutdown_workers()
         await orchestration.close()
         await persistence.close()
@@ -91,6 +87,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if client:
             await client.close()
         await app.state.database.close_db()
+        logger.info("stage=application_stopped")
 
 
 def create_app() -> FastAPI:

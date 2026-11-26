@@ -190,8 +190,83 @@ uv run uvicorn backend.app.main:app --reload
 Revision `0003` adds `ltm_evidence`, `ltm_decisions` and `ltm_ethics` with foreign
 keys, indexes and provenance links to committed pipeline results. Unique
 `source_result_id` constraints make evidence/decision promotion idempotent;
-ethics placeholders are unique per utterance. `ethical_score` and `dimensions`
-remain SQL NULL because the Ethical Evaluation Engine is not implemented.
+ethics records are unique per utterance. Promoted assessments populate
+`dimensions` with the same assessment shown in the live feed. The existing
+`ethical_score` column stores the calculated score when evidence permits it.
+
+### Runtime logs
+
+The backend and standalone live microphone CLI write newline-delimited JSON to
+`system.log` in the project folder. Follow it in PowerShell with
+`Get-Content .\system.log -Tail 40 -Wait`. The file rotates at 10 MiB with
+three backups. Set `LOG_LEVEL=DEBUG` to include audio-processing detail.
+
+The live event entries include finalized transcripts, assessments, scores,
+decision trails and comments. Use the utterance ID to match them to memory,
+classification, persistence, and audit entries. The log and its backups are
+ignored by Git.
+
+### Ethical Evaluation Engine
+
+The live discussion pipeline evaluates finalized utterances against Soul and
+Materialism polarities, the four PASSIONIT criteria, and the blueprint's 13
+civilizational, religious and secular lenses. Expand **Ethical Evaluation** under a
+live response for group scores, evidence coverage and individual findings. The
+pipeline result and its `ethics_evaluated` audit entry store the same assessment.
+Long-term promotion copies that assessment and its score from the saved result.
+
+Each finalized live turn gets an assessment regardless of whether the AI comments.
+The evaluator receives the bounded recent-turn window and compact claims,
+commitments, and prior interventions from the same session's long-term memory.
+A comment is optional and requires a concrete concern, contradiction or trade-off.
+Speaker commitments can be promoted even when the AI stays silent. A quiet turn
+shows its assessment beside the transcript.
+
+The evaluator uses the configured Groq client. Set `ETHICS_MODEL` to override
+the discussion model and `ETHICS_TIMEOUT_SEC` to change the 12-second timeout.
+An unavailable evaluator still allows the discussion response to be delivered.
+
+Python calculates the score after validating the model response and filtering
+supporting quotes to verbatim input excerpts. The model supplies qualitative
+findings only. Scoring uses the following mapping.
+
+| Criterion | 1.0 | 0.5 | 0.0 |
+| --- | --- | --- | --- |
+| Soul and Materialism `positive` | `signal_present` | `mixed` | `conflict`, or `no_signal` with explicit evidence |
+| Soul and Materialism `negative` | `no_signal` with explicit evidence | `mixed` | `signal_present` |
+| PASSIONIT and each framework lens | `alignment` | `mixed` | `conflict` |
+
+`not_applicable`, `insufficient_information`, and statuses outside the applicable
+mapping are excluded. Version 1.0 recognizes `no_signal` when a validated quote
+explicitly rules out a named rubric signal, for example “There was no deception.”
+Indirect evidence or alternative wording can therefore reduce coverage. An
+incomplete rubric response triggers the evaluator's existing unavailable status.
+
+In scoring version 2.0, each criterion has a fixed point value equal to its group's
+point allocation divided by the total number of criteria in that group. Soul and
+Materialism each allocate 20 points, and PASSIONIT and Frameworks each allocate
+30 points. A quote-backed criterion earns its fixed points multiplied by its
+normalized value (0, 0.5, or 1). Unassessed criteria earn no points. The overall
+score adds the points earned across all four groups.
+Weighted evidence coverage is `100 × sum(group weight × assessed / total)`.
+The totals are 2 Soul, 2 Materialism, 4 PASSIONIT, and 13 distinct framework lenses.
+Scoring requires at least 60% weighted coverage and at least 50% coverage in
+every group. Below either threshold, `ethical_score` is null and the live panel
+shows points earned when there is at least one quote-backed scored criterion.
+Intermediate calculations use
+exact fractions and only the final score is rounded to two decimal places for storage.
+
+Set the weights, thresholds, and scoring version in `SCORING` in
+[`ethical_scoring.py`](backend/app/services/ethical_scoring.py). Weights must sum
+to 1. Bump the version when changing the scoring methodology or configuration.
+When coverage is insufficient, the API keeps the points earned and evidence
+coverage in the existing `partial_score` field. A failed evaluation or one with
+no scoreable evidence has no numeric result.
+
+Each scored assessment records the applied weights and thresholds, per-group
+coverage, and each criterion's normalized value or exclusion reason. The original
+findings retain each framework's rationale and supporting quotes. Existing database
+columns hold the score and breakdown. Earlier assessments retain their recorded values.
 
 The `MemoryPromotionService` queues work only after successful result commits.
 Promotion reads the durable records backing short-term memory from PostgreSQL,

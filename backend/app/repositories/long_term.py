@@ -1,7 +1,8 @@
 """Durable promotion inputs and long-term memory queries."""
 
+from decimal import Decimal
 from uuid import uuid4
-from sqlalchemy import select, update, func
+from sqlalchemy import select, update, func, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from backend.app.models import (
     Session,
@@ -64,17 +65,28 @@ class LongTermMemoryRepository:
             .on_conflict_do_nothing(index_elements=["source_result_id"])
         )
 
-    async def add_ethics_placeholder(self, db, utterance_id):
+    async def add_ethics(self, db, utterance_id, assessment=None):
+        score = assessment.get("ethical_score") if assessment is not None else None
+        numeric_score = Decimal(str(score)) if score is not None else None
         await db.execute(
             insert(LongTermEthics)
             .values(
                 id=uuid4(),
                 utterance_id=utterance_id,
-                ethical_score=None,
-                dimensions=None,
+                ethical_score=numeric_score,
+                dimensions=assessment,
             )
             .on_conflict_do_nothing(index_elements=["utterance_id"])
         )
+        if assessment is not None:
+            await db.execute(
+                update(LongTermEthics)
+                .where(
+                    LongTermEthics.utterance_id == utterance_id,
+                    LongTermEthics.dimensions.is_(None),
+                )
+                .values(dimensions=assessment, ethical_score=numeric_score)
+            )
 
     async def session_exists(self, session_id):
         async with self.database.session_factory() as db:
@@ -126,6 +138,32 @@ class LongTermMemoryRepository:
                     )
                 ).all()
             )
+
+    async def prior_discussion(self, turn, limit=6):
+        """Read compact context from earlier records in the same session."""
+        def prior(model, *columns):
+            return (
+                select(*columns)
+                .select_from(model)
+                .join(Utterance, model.utterance_id == Utterance.id)
+                .where(
+                    model.session_id == turn.session_id,
+                    tuple_(Utterance.started_at, Utterance.id)
+                    < (turn.started_at, turn.utterance_id),
+                )
+                .order_by(Utterance.started_at.desc(), Utterance.id.desc())
+                .limit(limit)
+            )
+
+        async with self.database.session_factory() as db:
+            claims = (await db.execute(prior(
+                LongTermEvidence, LongTermEvidence.claim, LongTermEvidence.fact_status,
+                LongTermEvidence.utterance_id, LongTermEvidence.sources,
+            ))).all()
+            decisions = (await db.execute(prior(
+                LongTermDecision, LongTermDecision.decision, LongTermDecision.rationale, LongTermDecision.utterance_id,
+            ))).all()
+        return claims, decisions
 
     async def by_session(self, session_id, limit=100):
         async with self.database.session_factory() as db:

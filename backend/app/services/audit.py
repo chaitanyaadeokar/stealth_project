@@ -2,7 +2,11 @@
 
 import hashlib
 import json
+import logging
+from backend.app.core.system_log import log_output
 from backend.app.repositories.audit import AuditRepository
+
+logger = logging.getLogger(__name__)
 
 
 def canonical_payload(payload: dict) -> str:
@@ -27,6 +31,9 @@ class AuditService:
 
     async def append(self, db, session_id, event_type, payload):
         previous = await self.repository.locked_head(db)
-        await self.repository.add(
-            db, session_id, event_type, payload, previous, chain_hash(previous, payload)
+        digest = chain_hash(previous, payload)
+        await self.repository.add(db, session_id, event_type, payload, previous, digest)
+        log_output(
+            logger, "audit_entry_staged", session_id=session_id,
+            utterance_id=payload.get("utterance_id"), event_type=event_type, hash=digest,
         )

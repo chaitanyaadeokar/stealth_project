@@ -81,7 +81,7 @@ async def inspect_memory(memory, persistence, session_id, long_term=None):
             )
             ltm_fields.update(
                 long_term_status="available",
-                long_term_message=f"PostgreSQL long-term memory: {len(records)} records (up to 100 per category). Ethical evaluation is not implemented; placeholder scores remain null.",
+                long_term_message=f"PostgreSQL long-term memory: {len(records)} records (up to 100 per category). Ethics records include available rubric findings.",
                 long_term_records=records,
             )
         except Exception:

@@ -3,7 +3,8 @@ const $ = (selector) => document.querySelector(selector);
 let muted = false, openMic = true, talking = false, running = false, busy = false;
 let stream, context, source, processor, socket;
 let pipelineStarted = false;
-let partialRow;
+let partialRow, partialId;
+const settledUtterances = new Map();
 let resampler;
 let pendingNetworkAudio = new Float32Array(0);
 let flushRequestId = 0;
@@ -124,31 +125,72 @@ async function controlPipeline(action, keepalive = false) {
 function addEvent(event) {
   if (event.type === 'error') return showError(new Error(event.text));
   if (event.type === 'status') { $('#connection').textContent = event.text; return; }
-  const row = document.createElement('p');
+  const assessment = event.ethical_evaluation;
+  const transcript = settledUtterances.get(event.source_event_id);
+  if (assessment && transcript && !transcript.children.length) {
+    const score = document.createElement('span');
+    score.className = 'utterance-score';
+    if (typeof assessment.ethical_score === 'number') {
+      score.textContent = ` \u00b7 Ethical score ${assessment.ethical_score.toFixed(2)} / 100`;
+    } else if (typeof assessment.partial_score?.value === 'number') {
+      score.textContent = ` \u00b7 ${assessment.score_version === '2.0' ? 'Points earned' : 'Partial ethical score'} ${assessment.partial_score.value.toFixed(2)} / 100`;
+    } else if (assessment.score_status === 'insufficient_evidence_coverage') {
+      score.textContent = ' \u00b7 Ethical score unavailable: insufficient evidence';
+    } else {
+      score.textContent = ` \u00b7 ${assessment.summary}`;
+    }
+    transcript.append(score);
+    if (event.type === 'ethics.assessed' && event.decision_trail) {
+      transcript.append(renderDecisionTrail(event.decision_trail, assessment));
+    }
+  }
+  if (event.type === 'ethics.assessed') return;
+  const row = document.createElement(event.type.startsWith('transcript.') ? 'div' : 'p');
   const time = new Date(event.timestamp).toLocaleTimeString();
   const source = event.source_text ? 'For “' + event.source_text + '” — ' : '';
   row.textContent = event.speaker + ' · ' + time + ' — ' + source + event.text;
-  if (event.type === 'transcript.partial') {
-    if (!partialRow) {
-      partialRow = row;
-      partialRow.className = 'transcript-partial';
-      $('#transcript').prepend(partialRow);
-    } else {
-      partialRow.textContent = row.textContent;
+  if (event.type.startsWith('transcript.')) {
+    const id = event.event_id;
+    if (id && settledUtterances.has(id)) return;
+    if (event.type === 'transcript.partial') {
+      if (partialRow && partialId !== id) {
+        partialRow.remove();
+        partialRow = undefined;
+      }
+      if (!partialRow) {
+        partialRow = row;
+        partialId = id;
+        partialRow.className = 'transcript-partial';
+        $('#transcript').prepend(partialRow);
+      } else {
+        partialRow.textContent = row.textContent;
+      }
+      return;
     }
-    return;
-  }
-  if (event.type === 'transcript.final') {
-    if (partialRow) {
-      partialRow.textContent = row.textContent;
-      partialRow.className = '';
+    if (id) settledUtterances.set(id, null);
+    if (partialRow && partialId === id) {
+      if (event.type === 'transcript.discarded') partialRow.remove();
+      else {
+        partialRow.textContent = row.textContent;
+        partialRow.className = '';
+        if (id) settledUtterances.set(id, partialRow);
+      }
       partialRow = undefined;
-    } else {
+      partialId = undefined;
+    } else if (event.type === 'transcript.final') {
+      if (id) settledUtterances.set(id, row);
       $('#transcript').prepend(row);
     }
     return;
   }
-  $('#reasoning').prepend(row);
+  if (event.decision_trail) {
+    const comment = document.createElement('article');
+    row.textContent = event.speaker + ' · ' + time + ' — ' + source;
+    comment.append(renderDecisionTrail(event.decision_trail, assessment), row, renderCommentMarkdown(event.text));
+    $('#reasoning').prepend(comment);
+  } else {
+    $('#reasoning').prepend(row);
+  }
 }
 function connectSocket() {
   if (socket?.readyState === WebSocket.OPEN) return Promise.resolve();
@@ -164,11 +206,18 @@ function connectSocket() {
     connection.onclose = () => {
       clearTimeout(timeout);
       reject(new Error('Connection closed. Please retry.'));
-      if (running && socket === connection) {
-        void stop().then(() => showError(new Error('Connection lost. Start the microphone to reconnect.')));
+      if (socket === connection) {
+        pipelineStarted = false;
+        partialRow?.remove();
+        partialRow = undefined;
+        partialId = undefined;
+        if (running) {
+          void stop().then(() => showError(new Error('Connection lost. Start the microphone to reconnect.')));
+        }
       }
     };
     connection.onmessage = (message) => {
+      if (socket !== connection) return;
       try {
         const event = JSON.parse(message.data);
         if (event.type === 'audio.flushed') {
@@ -311,6 +360,5 @@ $('#device').addEventListener('change', async () => {
 });
 addEventListener('pagehide', () => {
   void releaseAudio(true);
-  if (pipelineStarted) void controlPipeline('stop', true).catch(() => {});
 });
 updateControls();

@@ -22,8 +22,8 @@ class Pipeline(ABC):
 
         return await self.process(chunk)
 
-    async def finalize_pending(self) -> list[LiveEvent]:
-        """Finalize the current utterance, if one exists."""
+    async def discard_pending(self) -> list[LiveEvent]:
+        """Discard any tentative transcript."""
 
         return []
 

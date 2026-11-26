@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
-const code = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/mic-client.js'), 'utf8');
+const shared = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/decision-trail.js'), 'utf8');
+const markdown = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/comment-markdown.js'), 'utf8');
+const code = [shared, markdown, fs.readFileSync(path.join(__dirname, '../backend/app/static/js/mic-client.js'), 'utf8')].join('\n');
 
 function setup({ denied = false, failedStart = false, socketFails = false } = {}) {
   const elements = {};
@@ -19,7 +21,9 @@ function setup({ denied = false, failedStart = false, socketFails = false } = {}
     setPointerCapture() {}
     replaceChildren(...children) { this.children = children; }
     add(child) { this.children.push(child); }
-    prepend(child) { this.children.unshift(child); }
+    append(...children) { this.children.push(...children); }
+    prepend(child) { child.parent = this; this.children.unshift(child); }
+    remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
   }
   const get = (id) => elements[id] ||= new Element();
   const window = new Element();
@@ -194,6 +198,24 @@ test('partial transcript revisions update one row and finalization reuses it', a
   await app.get('#stop').fire('click');
 });
 
+test('discarded and finalized utterance IDs ignore stale partials', async () => {
+  const app = setup();
+  await app.get('#start').fire('click');
+  const send = (id, type, text) => app.sockets[0].onmessage({ data: JSON.stringify({
+    event_id: id, type, text, speaker: 'Mic 2', timestamp: '2026-11-21T10:00:00Z',
+  }) });
+  send('discard', 'transcript.partial', 'Rejected draft');
+  send('discard', 'transcript.discarded', '');
+  send('discard', 'transcript.partial', 'Stale draft');
+  assert.equal(app.get('#transcript').children.length, 0);
+  send('final', 'transcript.final', 'Complete');
+  send('final', 'transcript.partial', 'Late draft');
+  send('final', 'transcript.final', 'Complete');
+  assert.equal(app.get('#transcript').children.length, 1);
+  assert.match(app.get('#transcript').children[0].textContent, /Complete/);
+  await app.get('#stop').fire('click');
+});
+
 test('unexpected disconnection releases audio and makes Start available', async () => {
   const app = setup();
   await app.get('#start').fire('click');
@@ -202,5 +224,16 @@ test('unexpected disconnection releases audio and makes Start available', async 
   assert.equal(app.tracks[0].stopped, true);
   assert.equal(app.get('#start').disabled, false);
   assert.match(app.get('#error').textContent, /Connection lost/);
-  assert.equal(app.calls.at(-1).url, '/api/mics/2/stop');
+  assert.equal(app.calls.at(-1).url, '/api/mics/2/start');
+});
+
+test('assessment-only events add a transcript score without inserting an AI comment', async () => {
+  const app = setup();
+  await app.get('#start').fire('click');
+  const send = event => app.sockets[0].onmessage({ data: JSON.stringify(event) });
+  send({ event_id: 'turn', type: 'transcript.final', text: 'The speech.', speaker: 'Mic 2', timestamp: '2026-11-21T10:00:00Z' });
+  send({ type: 'ethics.assessed', source_event_id: 'turn', ethical_evaluation: { ethical_score: 75 } });
+  assert.equal(app.get('#reasoning').children.length, 0);
+  assert.match(app.get('#transcript').children[0].children[0].textContent, /75.00/);
+  await app.get('#stop').fire('click');
 });

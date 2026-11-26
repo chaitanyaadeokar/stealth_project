@@ -6,14 +6,18 @@ import threading
 import argparse
 import re
 import warnings
+import logging
 import numpy as np
 
 # Suppress noisy numpy RuntimeWarnings from pyannote.audio internals
 warnings.filterwarnings("ignore", category=RuntimeWarning, module="numpy")
 from dotenv import load_dotenv
+from backend.app.core.system_log import log_output
 from openai import OpenAI
 
 load_dotenv()
+
+cli_logger = logging.getLogger("backend.cli.transcription")
 
 # Module-level reusable Groq client — initialized once in live_transcribe(), reused by _llm_worker.
 # Avoids creating a new HTTP connection pool on every LLM call.
@@ -76,27 +80,15 @@ _setup_cuda_dlls()
 import ctranslate2
 from faster_whisper import WhisperModel
 
-# --- Inject local whisperx into sys.path so we can import DiarizationPipeline ---
-_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-_WHISPERX_ROOT = os.path.normpath(os.path.join(_SCRIPT_DIR, "..", "whisperx"))
-if _WHISPERX_ROOT not in sys.path:
-    sys.path.insert(0, _WHISPERX_ROOT)
+def _load_diarization():
+    """Load the optional WhisperX integration only when diarization is requested."""
+    checkout = os.path.join(os.path.dirname(os.path.abspath(__file__)), "whisperx")
+    if os.path.isfile(os.path.join(checkout, "whisperx", "diarize.py")) and checkout not in sys.path:
+        sys.path.insert(0, checkout)
 
-# --- Speaker Diarization imports (optional, graceful fallback) ---
-_DIARIZATION_AVAILABLE = False
-DiarizationPipeline = None
-_assign_word_speakers = None
+    from whisperx import diarize
 
-try:
-    from whisperx.diarize import (
-        DiarizationPipeline,
-        assign_word_speakers as _assign_word_speakers,
-    )
-
-    _DIARIZATION_AVAILABLE = True
-except ImportError as _e:
-    print(f"⚠️  Diarization not available (missing dependency): {_e}", file=sys.stderr)
-    print("    Install with: pip install pyannote.audio torch", file=sys.stderr)
+    return diarize
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +314,7 @@ def create_diarization_pipeline(device: str = None):
     """
     Initialize the pyannote speaker diarization pipeline.
 
-    Uses pyannote/speaker-diarization-community-1 (no HF license required).
+    Uses pyannote/speaker-diarization-community-1.
     Falls back gracefully if unavailable, returning None.
 
     Args:
@@ -331,7 +323,10 @@ def create_diarization_pipeline(device: str = None):
     Returns:
         DiarizationPipeline instance, or None if unavailable.
     """
-    if not _DIARIZATION_AVAILABLE:
+    try:
+        diarize = _load_diarization()
+    except ImportError as error:
+        print(f"Diarization unavailable: {error}. Continuing without diarization.", file=sys.stderr)
         return None
 
     hf_token = os.getenv("HF_TOKEN")
@@ -347,7 +342,7 @@ def create_diarization_pipeline(device: str = None):
     model_name = "pyannote/speaker-diarization-community-1"
     print(f"Loading diarization model '{model_name}' on {device.upper()}...")
     try:
-        pipeline = DiarizationPipeline(
+        pipeline = diarize.DiarizationPipeline(
             model_name=model_name,
             token=hf_token,
             device=device,
@@ -433,7 +428,7 @@ def _assign_speakers_to_segments(
             min_speakers=min_speakers,
             max_speakers=max_speakers,
         )
-        result = _assign_word_speakers(diarize_df, transcript_dict, fill_nearest=True)
+        result = _load_diarization().assign_word_speakers(diarize_df, transcript_dict, fill_nearest=True)
         return result.get("segments", [])
     except Exception as e:
         print(f"\n⚠️  Diarization failed: {e}", file=sys.stderr)
@@ -590,7 +585,7 @@ def transcribe_audio(
         language=target_lang,
         task=task,
         vad_filter=True,
-        vad_parameters=dict(min_silence_duration_ms=500),
+        vad_parameters=dict(min_silence_duration_ms=500, min_speech_duration_ms=150),
         condition_on_previous_text=False,
         word_timestamps=has_diarize,
         no_speech_threshold=0.6,
@@ -608,9 +603,11 @@ def transcribe_audio(
                 language="hi",
                 task=task,
                 vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=300),
+                vad_parameters=dict(min_silence_duration_ms=300, min_speech_duration_ms=150),
                 condition_on_previous_text=False,
                 word_timestamps=has_diarize,
+                no_speech_threshold=0.6,
+                log_prob_threshold=-1.0,
             )
     return list(segments_gen), info
 
@@ -710,6 +707,13 @@ def _diarization_worker(
                 # No diarization — original behavior
                 diarized = []
                 print(f"\r\033[KTRANSCRIBED TEXT:\n{raw_text}")
+
+            log_output(
+                cli_logger, "cli_transcription_output", language=detected_lang,
+                output={"text": raw_text, "speaker_count": len({
+                    segment.get("speaker") for segment in diarized if segment.get("speaker")
+                })},
+            )
 
             # ----------------------------------------------------------------
             # STEP 2 — Process each segment independently (segment-level buffering)
@@ -816,8 +820,10 @@ def _llm_worker(llm_queue):
             # --- Fact-check (unchanged call) ---
             llm_response = fact_check_statement(raw_text)
             print(f"\nLLM RESPONSE:\n{llm_response}")
+            log_output(cli_logger, "cli_reasoning_output", output=llm_response)
         except Exception as e:
             print(f"\nLLM ERROR: {e}")
+            cli_logger.exception("stage=cli_reasoning_failed")
         finally:
             llm_queue.task_done()
 
@@ -848,15 +854,7 @@ def live_transcribe(
     sample_rate = 16000
     audio_queue = queue.Queue()
 
-    # --- Initialize diarization pipeline (optional) ---
-    diarize_pipeline = None
-    if enable_diarization:
-        if not _DIARIZATION_AVAILABLE:
-            print("⚠️  Diarization requested but pyannote.audio is not installed.")
-            print("    Run: pip install pyannote.audio torch")
-            print("    Continuing without diarization.\n")
-        else:
-            diarize_pipeline = create_diarization_pipeline()
+    diarize_pipeline = create_diarization_pipeline() if enable_diarization else None
 
     # --- Initialize shared Groq client once (reused by _llm_worker via fact_check_statement) ---
     global _groq_client
@@ -1137,6 +1135,11 @@ if __name__ == "__main__":
     )
 
     args = parser.parse_args()
+    from backend.app.core.config import get_settings
+    from backend.app.core.system_log import configure_system_log
+
+    configure_system_log(get_settings())
+    log_output(cli_logger, "cli_started", model=args.model, language=args.language, diarization=args.diarize)
 
     live_transcribe(
         model_name=args.model,
