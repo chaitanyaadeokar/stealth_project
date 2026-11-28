@@ -16,3 +16,13 @@ venv/
 *.log
 system.log
 system.log.*
+
+# Reproducible packaging artifacts and sample transcription output.
+/build/
+/dist/
+/jfk.json
+/jfk.jsonl
+/jfk.srt
+/jfk.tsv
+/jfk.txt
+/jfk.vtt
