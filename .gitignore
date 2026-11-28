@@ -10,9 +10,9 @@ thumbs.db
 .idea
 
 .env
-.venv
-venv/   
+.venv/
+venv/
 *.sqlite3
-
+*.log
 system.log
 system.log.*
