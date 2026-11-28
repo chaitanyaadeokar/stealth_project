@@ -1,3 +1,5 @@
+import { renderCommentMarkdown } from './comment-markdown.js';
+
 function renderEthics(assessment) {
   const details = document.createElement('details');
   const heading = document.createElement('summary');
@@ -199,3 +201,5 @@ function renderDecisionTrail(trail, assessment, state = {}) {
   }
   return details;
 }
+
+export { renderDecisionTrail, renderEthics };

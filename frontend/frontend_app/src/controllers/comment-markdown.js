@@ -100,3 +100,5 @@ function renderCommentMarkdown(text, links = true) {
   flushParagraph();
   return body;
 }
+
+export { renderCommentMarkdown };

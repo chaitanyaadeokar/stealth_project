@@ -8,6 +8,18 @@ The podcast app is managed by this repository's root `uv` project. From this dir
 uv run uvicorn backend.app.main:app --reload
 ```
 
+The UI is the React app in `frontend/frontend_app`. Before the first start,
+and after frontend changes, build its assets from the repository root:
+
+```powershell
+npm --prefix frontend/frontend_app ci
+npm --prefix frontend/frontend_app run build
+```
+
+FastAPI serves the build at the same `/`, `/mic/1`, `/mic/2`, and `/live` URLs.
+The existing ngrok tunnel still points to FastAPI. React development instructions
+are in [the frontend README](frontend/frontend_app/README.md).
+
 Copy `.env.example` to `.env` and set `DATABASE_URL` (and optionally `GROQ_API_KEY`) before starting it.
 
 ### Phase 1 discussion persistence

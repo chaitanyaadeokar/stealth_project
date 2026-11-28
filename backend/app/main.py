@@ -19,14 +19,16 @@ from backend.app.services.orchestration import OrchestrationEngine
 from backend.app.services.ethical_evaluation import EthicalEvaluationService
 from backend.app.pipelines.discussion import build_pipelines
 from backend.app.services.groq_client import GroqClient
-from backend.app.services.panel_response import PanelistAgentIntegrator, ResponseGenerator
+from backend.app.services.panel_response import (
+    PanelistAgentIntegrator,
+    ResponseGenerator,
+)
 from backend.app.memory.short_term import (
     MemcachedShortTermStore,
     ShortTermMemoryService,
 )
 from backend.app.repositories.long_term import LongTermMemoryRepository
 from backend.app.services.promotion import MemoryPromotionService
-
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +95,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     """Build the configured FastAPI application."""
     app = FastAPI(title="Two Microphone Podcast", lifespan=lifespan)
-    app.mount("/static", StaticFiles(directory="backend/app/static"), name="static")
+    app.mount(
+        "/assets",
+        StaticFiles(directory=pages.FRONTEND_DIR / "dist" / "assets", check_dir=False),
+        name="frontend-assets",
+    )
+    app.mount(
+        "/static",
+        StaticFiles(directory=pages.FRONTEND_DIR / "public" / "static"),
+        name="static",
+    )
     app.include_router(pages.router)
     app.include_router(mics.router)
     app.include_router(ws.router)

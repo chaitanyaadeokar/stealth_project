@@ -3,15 +3,17 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
-const shared = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/decision-trail.js'), 'utf8');
-const markdown = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/comment-markdown.js'), 'utf8');
-const code = [shared, markdown, fs.readFileSync(path.join(__dirname, '../backend/app/static/js/mic-client.js'), 'utf8')].join('\n');
+const source = require('./frontend_source.cjs');
+const shared = source('decision-trail');
+const markdown = source('comment-markdown');
+const code = [shared, markdown, source('mic-client'), 'globalThis.disposeFrontend = mountMicrophone(document, 2);'].join('\n');
 
-function setup({ denied = false, failedStart = false, socketFails = false } = {}) {
+function setup({ denied = false, failedStart = false, socketFails = false, mediaGate } = {}) {
   const elements = {};
   const calls = [], tracks = [], contexts = [], sockets = [], constraints = [];
   class Element {
     constructor() { this.listeners = {}; this.value = ''; this.disabled = false; this.children = []; this.attrs = {}; this.dataset = { mic: '2' }; }
+    removeEventListener(name, handler) { this.listeners[name] = (this.listeners[name] || []).filter(item => item !== handler); }
     addEventListener(name, handler) { (this.listeners[name] ||= []).push(handler); }
     async fire(name, extra = {}) {
       const event = { button: 0, pointerId: 1, preventDefault() {}, target: this, ...extra };
@@ -52,11 +54,12 @@ function setup({ denied = false, failedStart = false, socketFails = false } = {}
     }
     close() { this.readyState = 3; this.onclose?.(); }
   }
-  vm.runInNewContext(code, {
+  const sandbox = {
     document: { querySelector: get, createElement: () => new Element() },
     navigator: { mediaDevices: {
       async getUserMedia(options) {
         constraints.push(options);
+        if (mediaGate) await mediaGate;
         if (denied) throw new Error('Microphone permission denied');
         const track = { stopped: false, stop() { this.stopped = true; } };
         tracks.push(track);
@@ -68,14 +71,15 @@ function setup({ denied = false, failedStart = false, socketFails = false } = {}
     location: { protocol: 'http:', host: 'localhost:8000' },
     fetch: async (url, options) => { calls.push({ url, options }); return { ok: !(failedStart && url.endsWith('/start')), status: 500 }; },
     Option: function(label, value) { this.label = label; this.value = value; },
-    addEventListener: window.addEventListener.bind(window),
+    window,
     setTimeout, clearTimeout, Float32Array, Date, console,
-  });
+  };
+  vm.runInNewContext(code, sandbox);
   function audio(sampleCount = 9600) {
     const audio = new Float32Array(sampleCount).fill(0.25);
     contexts.at(-1).processor.onaudioprocess({ inputBuffer: { getChannelData: () => audio } });
   }
-  return { get, window, calls, tracks, contexts, sockets, constraints, audio };
+  return { get, window, calls, tracks, contexts, sockets, constraints, audio, dispose: () => sandbox.disposeFrontend() };
 }
 
 test('initializes module without currentScript and starts the selected backend microphone', async () => {
@@ -236,4 +240,37 @@ test('assessment-only events add a transcript score without inserting an AI comm
   assert.equal(app.get('#reasoning').children.length, 0);
   assert.match(app.get('#transcript').children[0].children[0].textContent, /75.00/);
   await app.get('#stop').fire('click');
+});
+
+
+test('React effect cleanup stops audio and removes handlers without duplicate stop requests', async () => {
+  const app = setup();
+  await app.get('#start').fire('click');
+  app.dispose();
+  app.dispose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.tracks[0].stopped, true);
+  assert.equal(app.contexts[0].state, 'closed');
+  assert.equal(app.sockets[0].readyState, 3);
+  assert.equal(app.calls.filter(call => call.url.endsWith('/stop')).length, 1);
+  assert.equal(app.calls.at(-1).options.keepalive, true);
+  await app.get('#start').fire('click');
+  assert.equal(app.contexts.length, 1);
+  assert.equal(app.window.listeners.keydown.length, 0);
+});
+
+
+test('leaving the React page while microphone permission is pending releases the late stream', async () => {
+  let allow;
+  const mediaGate = new Promise(resolve => { allow = resolve; });
+  const app = setup({ mediaGate });
+  const starting = app.get('#start').fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  app.dispose();
+  allow();
+  await starting;
+  assert.equal(app.tracks[0].stopped, true);
+  assert.equal(app.contexts[0].state, 'closed');
+  assert.equal(app.sockets.length, 0);
+  assert.equal(app.calls.length, 0);
 });

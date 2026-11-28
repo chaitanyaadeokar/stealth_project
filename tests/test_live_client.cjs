@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const shared = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/decision-trail.js'), 'utf8');
-const markdown = fs.readFileSync(path.join(__dirname, '../backend/app/static/js/comment-markdown.js'), 'utf8');
-const code = [shared, markdown, fs.readFileSync(path.join(__dirname, '../backend/app/static/js/live-client.js'), 'utf8')].join('\n');
+const source = require('./frontend_source.cjs');
+const shared = source('decision-trail');
+const markdown = source('comment-markdown');
+const code = [shared, markdown, source('live-client'), 'globalThis.disposeFrontend = mountLive(document);'].join('\n');
 
 test('timeline sorts microphones by timestamp and attaches delayed reasoning without duplicates', async () => {
   const elements = {};
@@ -24,7 +25,7 @@ test('timeline sorts microphones by timestamp and attaches delayed reasoning wit
     },
     fetch: async () => ({ ok: true, json: async () => [later, earlier] }),
     setInterval: callback => { poll = callback; return 1; },
-    clearInterval() {}, setTimeout() {}, addEventListener() {},
+    clearInterval() {}, setTimeout() {}, clearTimeout() {}, window: { addEventListener() {}, removeEventListener() {} },
   });
   await new Promise(resolve => setImmediate(resolve));
   const rows = () => element('#conversation').children;

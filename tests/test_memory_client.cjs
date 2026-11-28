@@ -9,8 +9,8 @@ test('memory inspector renders committed turns, fallback source and promoted lon
   const get = id => elements[id] ||= { addEventListener() {}, replaceChildren(...rows) { this.children = rows; } };
   let fail = false;
   let refresh;
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../backend/app/static/js/memory-client.js'), 'utf8'), {
-    document: { getElementById: get, createElement: () => ({}) },
+  vm.runInNewContext(require('./frontend_source.cjs')('memory-client') + '\nmountMemory(document);', {
+    document: { querySelector: selector => get(selector.slice(1)), createElement: () => ({}) },
     fetch: async () => {
       if (fail) throw new Error('offline');
       return { ok: true, json: async () => ({
@@ -24,7 +24,7 @@ test('memory inspector renders committed turns, fallback source and promoted lon
     },
     AbortSignal,
     setInterval: callback => { refresh = callback; return 1; },
-    clearInterval() {}, addEventListener() {},
+    clearInterval() {}, window: { addEventListener() {}, removeEventListener() {} },
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.match(get('memory-window-source').textContent, /postgresql.*miss/);

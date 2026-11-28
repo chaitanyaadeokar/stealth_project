@@ -26,3 +26,8 @@ system.log.*
 /jfk.tsv
 /jfk.txt
 /jfk.vtt
+
+# React frontend dependencies and generated build.
+node_modules/
+frontend/frontend_app/dist/
+*.tsbuildinfo

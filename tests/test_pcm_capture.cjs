@@ -8,7 +8,7 @@ test('worklet preserves input samples and averages multiple channels', () => {
   const frames = [];
   let Processor;
   const source = fs.readFileSync(path.join(__dirname,
-    '../backend/app/static/js/pcm-capture.js'), 'utf8');
+    '../frontend/frontend_app/public/static/js/pcm-capture.js'), 'utf8');
   vm.runInNewContext(source, {
     AudioWorkletProcessor: class {
       constructor() { this.port = { postMessage: (frame) => frames.push(frame) }; }
