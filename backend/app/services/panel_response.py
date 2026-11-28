@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 from backend.app.schemas.discussion import Intent
 from backend.app.services.promotion import evidence_fields
 
+LIVE_COMMENT_WORD_LIMIT = 70
+
 
 def live_comment(text):
     """Keep complete prose and Markdown blocks inside the live comment budget."""
@@ -22,13 +24,13 @@ def live_comment(text):
         if not block or block in blocks or re.fullmatch(r"#+[^\n]+", block):
             continue
         words = len(block.split())
-        if word_count + words > 250 or len(block) + sum(map(len, blocks)) > 2200:
+        if word_count + words > LIVE_COMMENT_WORD_LIMIT or len(block) + sum(map(len, blocks)) > 2200:
             if not re.search(r"(?m)^\s*(?:[|#]|[-*+]\s|\d+[.)]\s)", block):
                 sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", block)
                 selected = []
                 for sentence in sentences:
                     size = len(sentence.split())
-                    if word_count + size > 250 or len(sentence) + sum(map(len, blocks + selected)) > 2200:
+                    if word_count + size > LIVE_COMMENT_WORD_LIMIT or len(sentence) + sum(map(len, blocks + selected)) > 2200:
                         break
                     selected.append(sentence)
                     word_count += size
@@ -223,7 +225,7 @@ class ResponseGenerator:
                     "where relevant. Use the strongest supported account and preserve unresolved "
                     "disagreements, including conflicting verified records. Focus on the current turn "
                     "and refer back to relevant discussion. Write one conversational response, usually "
-                    "100–250 words for complex topics and shorter for simple questions. Lead with the "
+                    "60-70 words. Keep the comment within 70 words. Lead with the "
                     "answer or central trade-off. Avoid executive summaries, agent-by-agent reports, "
                     "repetition, report headings and conclusions that restate the opening. Use paragraphs. "
                     "Use a compact Markdown table only when comparison benefits from it. Omit rubric scores. "

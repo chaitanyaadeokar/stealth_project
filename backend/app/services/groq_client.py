@@ -6,7 +6,7 @@ import math
 import time
 from types import SimpleNamespace
 
-from openai import AsyncOpenAI, RateLimitError
+from openai import AsyncOpenAI, RateLimitError, AuthenticationError, PermissionDeniedError
 
 from backend.app.core.system_log import log_output
 
@@ -45,6 +45,7 @@ class GroqClient:
         self._request_lock = asyncio.Lock()
         self._next_request_at = 0.0
         self._cooldowns = {}
+        self._denied_fallbacks = {}
 
     async def _create(self, **request):
         clients = [("primary", self._primary)]
@@ -55,6 +56,7 @@ class GroqClient:
         deadline = time.monotonic() + self.retry_wait_budget
         for attempt in range(3):
             blocked = []
+            last_denial = None
             for slot, client in clients:
                 outgoing = request
                 if slot == "hugging_face":
@@ -63,6 +65,10 @@ class GroqClient:
                         outgoing["max_tokens"] = outgoing.pop("max_completion_tokens")
                 key = (slot, outgoing.get("model"))
                 async with self._request_lock:
+                    denied = self._denied_fallbacks.get(key)
+                    if denied and denied[0] > time.monotonic():
+                        last_denial = denied[1]
+                        continue
                     cached = self._cooldowns.get(key)
                     if cached and cached[0] > time.monotonic():
                         blocked.append(cached)
@@ -71,6 +77,16 @@ class GroqClient:
                     self._next_request_at = time.monotonic() + self.minimum_request_interval
                     try:
                         response = await self._send(client, slot, outgoing)
+                    except (AuthenticationError, PermissionDeniedError) as error:
+                        if slot == "primary":
+                            raise
+                        # An inaccessible optional provider must not mask Groq's
+                        # rate limit or prevent a retry after its cooldown.
+                        self._denied_fallbacks[key] = (time.monotonic() + 60, error)
+                        last_denial = error
+                        log_output(logger, "provider_fallback_disabled",
+                                   credential_slot=slot, model=outgoing.get("model"),
+                                   http_status=error.status_code, retry_after_sec=60)
                     except RateLimitError as error:
                         strikes = min((cached[1] if cached else 0) + 1, 3)
                         delay = 0.5 * 2 ** (strikes - 1)
@@ -87,7 +103,12 @@ class GroqClient:
                         blocked.append(self._cooldowns[key])
                     else:
                         self._cooldowns.pop(key, None)
+                        self._denied_fallbacks.pop(key, None)
                         return response
+            if not blocked:
+                if last_denial is not None:
+                    raise last_denial
+                raise RuntimeError("No chat provider is available")
             ready_at, _, error = min(blocked, key=lambda entry: entry[0])
             if attempt == 2 or ready_at > deadline or time.monotonic() >= deadline:
                 raise error

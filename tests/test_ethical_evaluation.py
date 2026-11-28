@@ -72,7 +72,7 @@ def test_live_comment_removes_report_headings_and_caps_complete_prose():
     result = live_comment(f"## Executive Summary\n{main}\n\n{main}\n\n{block}")
     assert result.count(main) == 1
     assert "Executive Summary" not in result
-    assert len(result.split()) <= 250
+    assert len(result.split()) <= 70
     assert result.endswith(".")
 
 

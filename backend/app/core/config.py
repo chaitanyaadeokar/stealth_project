@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     max_utterance_sec: float = Field(default=30.0, gt=0)
     intent_model: str | None = None
     ethics_model: str | None = None
-    ethics_timeout_sec: float = Field(default=12.0, gt=0)
+    ethics_timeout_sec: float = Field(default=25.0, gt=0)
     context_window_turns: int = Field(default=20, ge=1, le=100)
     context_max_sessions: int = Field(default=100, ge=1)
     orchestration_queue_size: int = Field(default=100, ge=1)
