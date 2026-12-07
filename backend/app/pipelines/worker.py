@@ -66,6 +66,12 @@ class PipelineWorker:
     def start(self) -> None:
         self._active = True
 
+    async def start_configured(self, configure: Callable[[], None]) -> None:
+        async with self._state_lock:
+            if not self._active:
+                configure()
+                self.start()
+
     async def stop(self) -> None:
         self._active = False
         await self.flush()

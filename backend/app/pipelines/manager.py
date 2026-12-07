@@ -39,6 +39,7 @@ class PipelineManager:
         self._subscribers: dict[int, set[asyncio.Queue[LiveEvent]]] = defaultdict(set)
         self._audio_sources: set[int] = set()
         self._settings = settings
+        self._pipelines: dict[int, WhisperPipeline] = {}
         self._workers = self._create_workers(settings)
 
     def _create_workers(self, settings: Settings) -> dict[int, PipelineWorker]:
@@ -47,6 +48,7 @@ class PipelineManager:
         model = WhisperModelResource(settings)
         for microphone_id in MICROPHONE_IDS:
             pipeline = WhisperPipeline(microphone_id, settings, model)
+            self._pipelines[microphone_id] = pipeline
             pipeline.set_event_publisher(self.publish)
             if self._orchestration is not None:
                 pipeline.set_final_handler(self._orchestration.enqueue)
@@ -168,6 +170,21 @@ class PipelineManager:
         await worker.stop()
         log_output(logger, "microphone_stopped", mic_id=microphone_id, status=worker.status)
         return worker.status
+
+    async def start_with_language(self, microphone_id: int, language: str) -> PipelineStatus:
+        worker = self._worker_for(microphone_id)
+        pipeline = self._pipelines[microphone_id]
+
+        def configure() -> None:
+            pipeline.language = language
+
+        await worker.start_configured(configure)
+        log_output(logger, "microphone_started", mic_id=microphone_id, status=worker.status)
+        return worker.status
+
+    @property
+    def groq_transcription_available(self) -> bool:
+        return bool(self._settings.groq_api_key)
 
     def status(self, microphone_id: int) -> PipelineStatus:
         """Return one microphone pipeline's current status."""

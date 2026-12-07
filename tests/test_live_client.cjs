@@ -56,9 +56,11 @@ test('timeline sorts microphones by timestamp and attaches delayed reasoning wit
     ethical_evaluation: { status: 'unavailable', summary: 'Ethical evaluation timed out.', dimensions: {} },
   });
   const assessment = rows()[1].children.at(-1);
+  const overviewValue = (details, label) => details.children[1].children[0].children[2].children
+    .find(row => row.children[0].textContent === label)?.children[1].textContent;
   assert.equal(assessment.open, true);
   assert.match(assessment.children[0].textContent, /Unavailable/);
-  assert.equal(assessment.children[1].textContent, 'Ethical evaluation timed out.');
+  assert.equal(overviewValue(assessment, 'Summary'), 'Ethical evaluation timed out.');
   send({
     event_id: 'reason-two', mic_id: 2, type: 'ethics.assessed', source_event_id: 'two',
     timestamp: later.timestamp, text: '',
@@ -71,8 +73,8 @@ test('timeline sorts microphones by timestamp and attaches delayed reasoning wit
   });
   const partial = rows()[1].children.at(-1);
   assert.match(partial.children[0].textContent, /Partial score 57.14/);
-  assert.match(partial.children[2].textContent, /2 quote-backed criteria/);
-  assert.match(partial.children[3].textContent, /60% weighted coverage and 50%/);
+  assert.match(overviewValue(partial, 'Partial scoring'), /2 quote-backed criteria/);
+  assert.match(overviewValue(partial, 'Full score requirements'), /60% weighted coverage and 50%/);
   assert.equal(rows()[1].children.some(child => child.textContent === 'AI Comment'), false);
   assert.equal(rows()[1].children.some(child => /chose to stay silent/.test(child.textContent)), false);
   send({
@@ -84,6 +86,18 @@ test('timeline sorts microphones by timestamp and attaches delayed reasoning wit
     },
   });
   assert.match(rows()[1].children.at(-1).children[0].textContent, /Points earned 10.00 \/ 100/);
+  const dimensions = { soul: { positive: {
+    status: 'insufficient_information', rationale: 'No evidence.', supporting_quotes: [],
+  } } };
+  send({
+    event_id: 'reason-two', mic_id: 2, type: 'ethics.assessed', source_event_id: 'two',
+    timestamp: later.timestamp, text: '',
+    ethical_evaluation: { status: 'completed', ethical_score: 50, dimensions },
+  });
+  const standaloneCriteria = () => rows()[1].children.at(-1).children.at(-1);
+  standaloneCriteria().open = true;
+  await poll();
+  assert.equal(standaloneCriteria().open, true);
   send({
     event_id: 'trail-comment', mic_id: 1, type: 'reasoning', source_event_id: 'one',
     timestamp: earlier.timestamp, text: 'This changes the prior commitment.',
@@ -93,7 +107,7 @@ test('timeline sorts microphones by timestamp and attaches delayed reasoning wit
       comment: { status: 'published', reason: 'commitment_conflict' },
       panelist_reports: { technical: 'Raw report stays in the Decision Trail.' },
     },
-    ethical_evaluation: { ethical_score: 72, dimensions: {} },
+    ethical_evaluation: { ethical_score: 72, dimensions },
   });
   const children = rows()[0].children;
   const trail = children.find(child => child.className === 'decision-trail');
@@ -106,12 +120,19 @@ test('timeline sorts microphones by timestamp and attaches delayed reasoning wit
   report.open = true;
   report.ontoggle();
   trail.open = true;
-  trail.ontoggle();
+  const nestedCriteria = () => rows()[0].children.find(child => child.className === 'decision-trail')
+    .children.at(-1).children.at(-1);
+  nestedCriteria().open = true;
+  assert.equal(standaloneCriteria().open, true);
   await poll();
   assert.equal(rows()[0].children.find(child => child.className === 'decision-trail').open, true);
   assert.equal(rows()[0].children.find(child => child.className === 'decision-trail').children[2].open, true);
+  assert.equal(nestedCriteria().open, true);
+  nestedCriteria().open = false;
   ws.readyState = 3;
   await poll();
+  assert.equal(nestedCriteria().open, false);
+  assert.equal(standaloneCriteria().open, true);
   assert.match(element('#live-connection').textContent, /refreshing conversation/);
   assert.equal(element('#live-empty').hidden, true);
 });
@@ -149,7 +170,7 @@ test('Markdown tables keep inline formatting, references and surrounding paragra
 });
 
 test('zero-evidence turns keep criterion rows collapsed and render readable audit separators', () => {
-  const make = () => ({ children: [], append(...rows) { this.children.push(...rows); } });
+  const make = tag => ({ tag, children: [], append(...rows) { this.children.push(...rows); } });
   const context = { document: { createElement: make } };
   vm.runInNewContext(shared, context);
   const trail = context.renderDecisionTrail({
@@ -169,9 +190,17 @@ test('zero-evidence turns keep criterion rows collapsed and render readable audi
   assert.equal(trail.children[0].textContent, 'Decision Trail \u00b7 Insufficient evidence');
   assert.ok(trail.children[1].children.some(child => child.textContent === 'loaded \u00b7 0 records'));
   const scores = trail.children[2];
+  const overview = scores.children[1].children[0];
+  assert.equal(overview.tag, 'table');
+  assert.equal(overview.children[0].textContent, 'Assessment summary');
+  assert.deepEqual(Array.from(overview.children[2].children[0].children, cell => cell.textContent),
+    ['Score', 'Unavailable due to insufficient evidence']);
   const criteria = scores.children.at(-1);
   assert.equal(criteria.children[0].textContent, 'Criterion details');
   assert.equal(Boolean(criteria.open), false);
-  assert.equal(criteria.children.at(-1).children[0].textContent,
-    'positive \u00b7 insufficient information \u00b7 No evidence in the turn.');
+  const criterionTable = criteria.children[1].children[0];
+  assert.equal(criterionTable.tag, 'table');
+  assert.equal(criterionTable.children[0].textContent, 'Soul');
+  assert.deepEqual(Array.from(criterionTable.children[2].children[0].children, cell => cell.textContent),
+    ['positive', 'insufficient information', '\u2014', 'No evidence in the turn.', '\u2014']);
 });

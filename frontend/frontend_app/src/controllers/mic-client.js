@@ -9,6 +9,7 @@ export function mountMicrophone(root, mic) {
     listeners.push(() => target.removeEventListener(type, handler));
   }
   const $ = (selector) => root.querySelector(selector);
+  const languageSelect = $('#language');
   let muted = false, openMic = true, talking = false, running = false, busy = false;
   let stream, context, source, processor, socket;
   let pipelineStarted = false;
@@ -115,6 +116,7 @@ export function mountMicrophone(root, mic) {
     $('#start').disabled = busy || running;
     $('#stop').disabled = busy || !running;
     $('#device').disabled = busy;
+    if (languageSelect) languageSelect.disabled = busy || running;
     $('#mute').disabled = busy || !running;
     $('#mute').textContent = muted ? 'Unmute' : 'Mute';
     $('#mute').setAttribute('aria-pressed', String(muted));
@@ -130,8 +132,14 @@ export function mountMicrophone(root, mic) {
     updateControls();
   }
   async function controlPipeline(action, keepalive = false) {
-    const response = await fetch('/api/mics/' + mic + '/' + action, { method: 'POST', keepalive });
-    if (!response.ok) throw new Error('Could not ' + action + ' microphone (' + response.status + '). Please retry.');
+    const language = languageSelect?.value;
+    const query = action === 'start' && language && language !== 'local'
+      ? '?language=' + encodeURIComponent(language) : '';
+    const response = await fetch('/api/mics/' + mic + '/' + action + query, { method: 'POST', keepalive });
+    if (!response.ok) {
+      const body = await response.json?.().catch(() => null);
+      throw new Error(typeof body?.detail === 'string' ? body.detail : 'Could not ' + action + ' microphone (' + response.status + '). Please retry.');
+    }
   }
   function addEvent(event) {
     if (disposed) return;

@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from backend.app.pipelines.manager import PipelineManager
+from whisper.tokenizer import LANGUAGES
 
 router = APIRouter(prefix="/api/mics", tags=["microphones"])
 
@@ -36,12 +37,17 @@ async def get_status(microphone_id: int, request: Request) -> PipelineStatusResp
 
 @router.post("/{microphone_id}/start", response_model=PipelineStatusResponse)
 async def start_pipeline(
-    microphone_id: int, request: Request
+    microphone_id: int, request: Request, language: str = "local"
 ) -> PipelineStatusResponse:
     """Start processing for one microphone only."""
     validate_microphone(microphone_id)
+    manager = get_manager(request)
+    if language not in {"local", "auto", "hinglish"} and language not in LANGUAGES:
+        raise HTTPException(status_code=422, detail="Unsupported transcription language.")
+    if language != "local" and not manager.groq_transcription_available:
+        raise HTTPException(status_code=503, detail="Groq transcription is unavailable. Select Current behavior.")
     return PipelineStatusResponse(
-        microphone_id=microphone_id, status=get_manager(request).start(microphone_id)
+        microphone_id=microphone_id, status=await manager.start_with_language(microphone_id, language)
     )
 
 

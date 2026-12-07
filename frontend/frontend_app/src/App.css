@@ -100,7 +100,7 @@ h4 { font-size: .8rem; font-weight: 600; }
 .button-primary:hover:not(:disabled) { background: #4a45a5; border-color: #4a45a5; }
 .button[aria-pressed="true"] { background: var(--accent-soft); border-color: #beb7e8; color: var(--accent); }
 #ptt { touch-action: none; user-select: none; }
-.input-settings { padding: 18px 24px; border-top: 1px solid var(--line); background: #fafbfc; display: grid; grid-template-columns: minmax(200px, 1fr) 180px minmax(160px, 1fr); gap: 28px; align-items: center; }
+.input-settings { padding: 18px 24px; border-top: 1px solid var(--line); background: #fafbfc; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 140px minmax(160px, 1fr); gap: 24px; align-items: center; }
 .input-settings label { display: block; font-size: .66rem; font-weight: 600; color: #667086; margin-bottom: 8px; }
 .device-field select { background: #fff; border: 1px solid #dce0e9; border-radius: 6px; font-size: .75rem; padding: 9px 10px; color: var(--ink); width: 100%; }
 .level-field meter { width: 100%; height: 10px; display: block; accent-color: #5b9c8c; }
@@ -137,7 +137,6 @@ meter::-webkit-meter-optimum-value { background: #4e9c8b; border-radius: 5px; }
 .speaker-dot { background: #7267c9; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .speaker-dot.second { background: #328d7d; }
 #live-connection { font-size: .7rem; margin: 0; color: #798297; max-width: 100%; overflow-wrap: anywhere; }
-.live-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
 .conversation-panel { min-width: 0; }
 .empty-state { min-height: 345px; padding: 48px 28px; border: 1px dashed #dce0e9; border-radius: 12px; background: #fbfbfd; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
 .empty-icon { color: #8d84ba; background: #efedf7; padding: 14px; border-radius: 14px; display: flex; margin-bottom: 22px; }
@@ -160,19 +159,49 @@ details dl { margin: 0; }
 details dt { color: #858c9d; font-size: .65rem; margin-top: 10px; }
 details dd { margin: 3px 0 0; color: #4c566b; overflow-wrap: anywhere; }
 details ul { padding-left: 18px; }
+.ethics-evaluation { min-width: 0; border-color: #dcd8ee; background: #f8f7fc; }
+.ethics-evaluation > summary, .ethics-criteria > summary { color: #4a4082; font-weight: 650; }
+.ethics-criteria { min-width: 0; background: #fff; }
+.ethics-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 10px;
+  border: 1px solid #e0deec;
+  border-radius: 8px;
+  background: #fff;
+}
+.ethics-table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ethics-table-scroll table { width: 100%; border-collapse: collapse; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.ethics-table-scroll caption {
+  padding: 10px 12px;
+  background: #efedf8;
+  color: #403670;
+  text-align: left;
+  font-weight: 650;
+}
+.ethics-table-scroll th, .ethics-table-scroll td {
+  padding: 8px 12px;
+  border-top: 1px solid #e8e6f0;
+  text-align: left;
+  vertical-align: top;
+}
+.ethics-table-scroll thead th { background: #f8f7fc; color: #514a6c; }
+.ethics-table-scroll tbody th { font-weight: 600; color: #403950; }
+.ethics-table-scroll tbody td { color: #4c566b; }
+.ethics-table-scroll tbody tr:nth-child(even) { background: #faf9fd; }
+.ethics-criterion-table table { min-width: 36rem; }
+.ethics-criterion-table tbody th { min-width: 7rem; }
+.ethics-criterion-table td:last-child { white-space: pre-line; }
 .memory-inspector { border: 1px solid var(--line); border-radius: 12px; background: #fff; min-width: 0; padding: 22px; }
 .memory-heading { display: flex; gap: 10px; align-items: center; }
-.memory-heading .eyebrow { font-size: .55rem; letter-spacing: .09em; margin-bottom: 5px; }
-.memory-heading h2 { font-size: .94rem; margin-bottom: 0; }
 .memory-heading .icon-button { margin-left: auto; width: 30px; min-height: 30px; padding: 6px; border-radius: 6px; }
 .memory-heading .icon-button .icon { width: 15px; height: 15px; }
-.memory-intro { font-size: .73rem; margin: 18px 0 12px; }
-#memory-status { font-size: .66rem; color: #758078; background: #f3f6f4; border-radius: 5px; padding: 9px 10px; }
+#memory-status { font-size: .73rem; color: #52675c; background: #f3f6f4; border-radius: 5px; padding: 9px 10px; margin: 0; }
 #memory-session { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .6rem; color: #949bad; overflow-wrap: anywhere; margin-bottom: 0; }
-.memory-inspector .panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.memory-inspector .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .memory-inspector article { border-top: 1px solid #edf0f5; margin-top: 18px; padding-top: 18px; min-width: 0; }
-.memory-inspector h3 { display: flex; align-items: center; gap: 9px; font-size: .76rem; margin-bottom: 14px; }
-.memory-inspector h4 { color: #6a7186; font-size: .7rem; margin: 17px 0 7px; }
+.memory-inspector h2 { font-size: 1rem; margin-bottom: 14px; }
+.memory-inspector h3 { color: #6a7186; font-size: .8rem; margin: 17px 0 7px; }
 .memory-inspector p { font-size: .69rem; line-height: 1.65; overflow-wrap: anywhere; }
 #memory-config { color: #8b92a2; font-size: .64rem; }
 #memory-window-source { font-size: .62rem; color: #939aac; }
@@ -194,14 +223,12 @@ details ul { padding-left: 18px; }
   .header-inner { gap: 30px; padding: 0 24px; }
   .shell, .app-footer { width: calc(100% - 48px); }
   .workspace-label { display: none; }
-  .live-workspace { grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; }
-  .input-settings { grid-template-columns: minmax(0, 1fr) 160px; gap: 20px; }
+  .input-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .control-hint { grid-column: 1 / -1; max-width: none; margin: 0; }
   .workflow { gap: 24px; }
 }
 @media (max-width: 760px) {
-  .live-workspace { grid-template-columns: minmax(0, 1fr); }
-  .memory-inspector .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .memory-inspector .panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .panels { grid-template-columns: minmax(0, 1fr); }
   .feed-content { min-height: 220px; }
   .header-inner { gap: 20px; }
@@ -242,7 +269,6 @@ details ul { padding-left: 18px; }
   .feed-content { padding-left: 18px; padding-right: 18px; }
   .live-toolbar { align-items: flex-start; flex-direction: column; }
   .memory-inspector { padding: 18px; }
-  .memory-inspector .panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .conversation-turn { padding: 20px 18px; }
   .app-footer { flex-direction: column; gap: 7px; padding-top: 18px; }
 }

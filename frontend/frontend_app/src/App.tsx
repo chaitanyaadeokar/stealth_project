@@ -41,6 +41,15 @@ function Selection() {
   </>
 }
 
+const transcriptionLanguages = [
+  ['hi', 'Hindi'], ['en', 'English'], ['as', 'Assamese'], ['bn', 'Bengali'],
+  ['gu', 'Gujarati'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'],
+  ['ne', 'Nepali'], ['pa', 'Punjabi'], ['ta', 'Tamil'], ['te', 'Telugu'], ['ur', 'Urdu'],
+  ['ar', 'Arabic'], ['zh', 'Chinese'], ['fr', 'French'], ['de', 'German'],
+  ['id', 'Indonesian'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'],
+  ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['th', 'Thai'], ['vi', 'Vietnamese'],
+]
+
 function Microphone({ id }: { id: number }) {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -59,6 +68,13 @@ function Microphone({ id }: { id: number }) {
         <div className="button-group"><button type="button" id="mute" className="button" aria-pressed="false" disabled>Mute</button><button type="button" id="mode" className="button" aria-pressed="false">Open mic</button><button type="button" id="ptt" className="button" aria-pressed="false" disabled>Hold to talk</button></div>
       </div>
       <div className="input-settings"><div className="device-field"><label htmlFor="device">Input device</label><select id="device" defaultValue=""><option value="">Default microphone</option></select></div>
+        <div className="device-field"><label htmlFor="language">Transcription language</label><select id="language" defaultValue="local">
+          <option value="local">Current behavior</option>
+          <optgroup label="Groq · transcript after each utterance">
+            <option value="auto">Auto-detect</option><option value="hinglish">Hinglish</option>
+            {transcriptionLanguages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </optgroup>
+        </select></div>
         <div className="level-field"><label htmlFor="level">Input level</label><meter id="level" min="0" max="1" value={0} /><span>Audio activity</span></div>
         <p className="control-hint"><Icon name="sliders" />Switch to push to talk for more control. Hold space to speak.</p>
       </div>
@@ -75,33 +91,41 @@ function Microphone({ id }: { id: number }) {
 function Live() {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!root.current) return
-    const stopLive = mountLive(root.current)
-    const stopMemory = mountMemory(root.current)
-    return () => { stopLive(); stopMemory() }
+    if (root.current) return mountLive(root.current)
   }, [])
   return <div ref={root}>
     <section className="hero"><p className="eyebrow">Conversation workspace</p><h1>Both microphones</h1>
       <p>One conversation, in time order: earliest first. Keep your microphone tab open to continue recording.</p>
     </section>
-    <div className="live-toolbar"><div className="speaker-legend"><span><i className="speaker-dot" />Microphone 1</span><span><i className="speaker-dot second" />Microphone 2</span></div><p id="live-connection" role="status" aria-live="polite">Connecting</p></div>
-    <div className="live-workspace">
+    <div className="live-toolbar"><div className="speaker-legend"><span><i className="speaker-dot" />Microphone 1</span><span><i className="speaker-dot second" />Microphone 2</span></div><p id="live-connection" role="status" aria-live="polite">Connecting</p>
+      <a className="back" href="/live?view=memory" target="_blank" rel="noopener"><Icon name="memory" />System memory (new tab)<Icon name="arrow" /></a>
+    </div>
       <section className="conversation-panel" aria-labelledby="conversation-title"><div className="section-heading"><h2 id="conversation-title">Conversation feed</h2><span className="quiet-label">Chronological order</span></div>
         <div id="live-empty" className="empty-state"><span className="empty-icon"><Icon name="conversation" /></span><h3>The conversation starts here</h3><p>Waiting for speech from either microphone. Transcripts and insights will appear together in this feed.</p><a className="back" href="/">Choose a microphone<Icon name="arrow" /></a></div>
         <section id="conversation" aria-label="Conversation in timestamp order" aria-live="polite" />
       </section>
-      <aside className="memory-inspector" aria-labelledby="memory-title">
-        <header className="memory-heading"><span className="panel-icon"><Icon name="memory" /></span><div><p className="eyebrow">Session intelligence</p><h2 id="memory-title">System memory</h2></div><button type="button" id="memory-refresh" className="icon-button" aria-label="Refresh memory" title="Refresh memory"><Icon name="refresh" /></button></header>
-        <p className="memory-intro">Shared context across both speakers. Refreshes every 5 seconds.</p>
-        <p id="memory-status" role="status">Loading memory...</p><p id="memory-session" />
+  </div>
+}
+
+function Memory() {
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (root.current) return mountMemory(root.current)
+  }, [])
+  return <div ref={root}>
+      <section className="hero"><h1 id="memory-title">System memory</h1>
+        <p>Shared context across both speakers. Refreshes every 5 seconds.</p>
+      </section>
+      <section className="memory-inspector" aria-labelledby="memory-title">
+        <header className="memory-heading"><p id="memory-status" role="status">Loading memory...</p><button type="button" id="memory-refresh" className="icon-button" aria-label="Refresh memory" title="Refresh memory"><Icon name="refresh" /></button></header>
+        <p id="memory-session" />
         <div className="panels"><article>
-          <h3><span className="small-tag">SHORT TERM</span>Short-term memory</h3><p id="memory-config" /><h4>Recent turns</h4><p id="memory-window-source" /><ol id="memory-turns" />
+          <h2>Short-term memory</h2><p id="memory-config" /><h3>Recent turns</h3><p id="memory-window-source" /><ol id="memory-turns" />
           <details className="memory-detail"><summary>Session state</summary><p id="memory-state-source" /><pre id="memory-state" /></details>
           <details className="memory-detail"><summary>Cache keys and pending writes</summary><pre id="memory-debug" /></details>
           <p className="memory-note">Only committed turns enter short-term memory; it may lag the live transcript.</p>
-        </article><article><h3><span className="small-tag">LONG TERM</span>Long-term memory</h3><p id="memory-long-term">Loading PostgreSQL long-term memory...</p><details className="memory-detail"><summary>View memory records</summary><pre id="memory-long-records" /></details></article></div>
-      </aside>
-    </div>
+        </article><article><h2>Long-term memory</h2><p id="memory-long-term">Loading PostgreSQL long-term memory...</p><details className="memory-detail"><summary>View memory records</summary><pre id="memory-long-records" /></details></article></div>
+      </section>
   </div>
 }
 
@@ -109,16 +133,17 @@ function App() {
   const path = window.location.pathname.replace(/\/$/, '') || '/'
   const mic = /^\/mic\/([12])$/.exec(path)
   const isLive = path === '/live'
-  const title = mic ? `Microphone ${mic[1]}` : isLive ? 'Both microphones' : 'Choose your microphone'
+  const isMemory = isLive && new URLSearchParams(window.location.search).get('view') === 'memory'
+  const title = mic ? `Microphone ${mic[1]}` : isMemory ? 'System memory' : isLive ? 'Both microphones' : 'Choose your microphone'
   useEffect(() => { document.title = `${title} - Podcast Studio` }, [title])
   return <div className="app-layout">
     <a href="#workspace" className="skip-link">Skip to workspace</a>
     <header className="app-header"><div className="header-inner"><a className="brand" href="/" aria-label="Podcast Studio home"><span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>Podcast<span className="brand-light">Studio</span></a>
-      <nav aria-label="Main navigation"><a href="/" aria-current={!isLive ? 'page' : undefined}><Icon name="grid" />Studio</a><a href="/live" aria-current={isLive ? 'page' : undefined}><Icon name="conversation" />Conversation</a></nav>
+      <nav aria-label="Main navigation"><a href="/" aria-current={!isLive ? 'page' : undefined}><Icon name="grid" />Studio</a><a href="/live" aria-current={isLive && !isMemory ? 'page' : undefined}><Icon name="conversation" />Conversation</a></nav>
       <span className="workspace-label"><span />Two-speaker workspace</span>
     </div></header>
     <main className="shell" id="workspace">
-      {mic ? <Microphone id={Number(mic[1])} /> : isLive ? <Live /> : path === '/' ? <Selection /> : <section className="hero"><h1>Page not found</h1><a className="back" href="/">Choose your microphone</a></section>}
+      {mic ? <Microphone id={Number(mic[1])} /> : isMemory ? <Memory /> : isLive ? <Live /> : path === '/' ? <Selection /> : <section className="hero"><h1>Page not found</h1><a className="back" href="/">Choose your microphone</a></section>}
     </main>
     <footer className="app-footer"><span>Podcast Studio</span><span>Real-time transcription. Thoughtful conversation.</span></footer>
   </div>

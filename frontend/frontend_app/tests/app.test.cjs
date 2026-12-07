@@ -12,11 +12,12 @@ const source = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
 } }).outputText;
-function render(pathname) {
+function render(pathname, search = '') {
   const module = { exports: {} };
   vm.runInNewContext(compiled, {
     module, exports: module.exports,
-    window: { location: { pathname } },
+    window: { location: { pathname, search } },
+    URLSearchParams,
     require(name) {
       if (name.endsWith('.css') || name.includes('/controllers/')) return {};
       return require(name);
@@ -48,12 +49,20 @@ for (const id of [1, 2]) {
   });
 }
 
-test('combined live page keeps chronological feed and both memory inspectors', () => {
+test('combined live page links to system memory in a new browser tab', () => {
   const html = render('/live');
-  for (const id of ['live-connection', 'conversation', 'memory-refresh', 'memory-turns', 'memory-state', 'memory-long-records']) {
+  assert.match(html, /id="conversation"/);
+  assert.match(html, /earliest first/);
+  assert.match(html, /href="\/live\?view=memory" target="_blank" rel="noopener"/);
+  assert.doesNotMatch(html, /id="memory-refresh"/);
+});
+
+test('system memory page renders both memory inspectors', () => {
+  const html = render('/live', '?view=memory');
+  for (const id of ['memory-refresh', 'memory-turns', 'memory-state', 'memory-long-records']) {
     assert.ok(html.includes(`id="${id}"`), id);
   }
-  assert.match(html, /earliest first/);
+  assert.doesNotMatch(html, /id="conversation"/);
   assert.match(html, /Short-term memory/);
   assert.match(html, /Long-term memory/);
 });

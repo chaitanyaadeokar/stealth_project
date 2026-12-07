@@ -100,6 +100,21 @@ test('initializes module without currentScript and starts the selected backend m
   assert.equal(app.sockets[0].readyState, 1);
 });
 
+test('language selection applies to the next microphone start', async () => {
+  const app = setup();
+  const language = app.get('#language');
+  language.value = 'hinglish';
+  await app.get('#start').fire('click');
+  assert.equal(app.calls.at(-1).url, '/api/mics/2/start?language=hinglish');
+  assert.equal(language.disabled, true);
+  await app.get('#stop').fire('click');
+  assert.equal(language.disabled, false);
+  language.value = 'local';
+  await app.get('#start').fire('click');
+  assert.equal(app.calls.at(-1).url, '/api/mics/2/start');
+  await app.get('#stop').fire('click');
+});
+
 test('mute and push to talk gate audio, including release and focus loss', async () => {
   const app = setup();
   await app.get('#start').fire('click');

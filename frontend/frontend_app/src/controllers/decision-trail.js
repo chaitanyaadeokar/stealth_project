@@ -1,36 +1,80 @@
 import { renderCommentMarkdown } from './comment-markdown.js';
 
-function renderEthics(assessment) {
+function renderEthicsTable(label, columns, rows, className = '') {
+  const container = document.createElement('div');
+  container.className = `ethics-table-scroll ${className}`;
+  container.tabIndex = 0;
+  container.role = 'region';
+  container.ariaLabel = label;
+  const table = document.createElement('table');
+  const caption = document.createElement('caption');
+  caption.textContent = label;
+  const head = document.createElement('thead');
+  const heading = document.createElement('tr');
+  for (const column of columns) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = column;
+    heading.append(cell);
+  }
+  head.append(heading);
+  const body = document.createElement('tbody');
+  for (const [name, ...values] of rows) {
+    const row = document.createElement('tr');
+    const nameCell = document.createElement('th');
+    nameCell.scope = 'row';
+    nameCell.textContent = name;
+    row.append(nameCell);
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value || '\u2014';
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(caption, head, body);
+  container.append(table);
+  return container;
+}
+
+function preserveDisclosure(details, state, key) {
+  // Read the current DOM state before replacement, even if its toggle event is pending.
+  if (state[key]) details.open = state[key].open;
+  state[key] = details;
+}
+
+function renderEthics(assessment, state = {}) {
   const details = document.createElement('details');
+  details.className = 'ethics-evaluation';
   const heading = document.createElement('summary');
   heading.textContent = 'Ethical Evaluation';
+  let score = 'Unavailable';
   if (assessment.status === 'unavailable') {
     heading.textContent += ' \u00b7 Unavailable';
     details.open = true;
   } else if (typeof assessment.ethical_score === 'number') {
-    heading.textContent += ` · ${assessment.ethical_score.toFixed(2)} / 100`;
+    score = `${assessment.ethical_score.toFixed(2)} / 100`;
+    heading.textContent += ` \u00b7 ${score}`;
   } else if (typeof assessment.partial_score?.value === 'number') {
-    heading.textContent += ` \u00b7 ${assessment.score_version === '2.0' ? 'Points earned' : 'Partial score'} ${assessment.partial_score.value.toFixed(2)} / 100`;
+    score = `${assessment.score_version === '2.0' ? 'Points earned' : 'Partial score'} ${assessment.partial_score.value.toFixed(2)} / 100`;
+    heading.textContent += ` \u00b7 ${score}`;
     details.open = true;
   } else if (assessment.score_status === 'insufficient_evidence_coverage') {
-    heading.textContent += ' · Score unavailable – insufficient evidence';
+    score = 'Unavailable due to insufficient evidence';
+    heading.textContent += ' \u00b7 Score unavailable \u2013 insufficient evidence';
   }
-  const summary = document.createElement('p');
-  summary.textContent = assessment.summary;
-  details.append(heading, summary);
+  preserveDisclosure(details, state, 'evaluation');
+  const overview = [['Score', score], ['Summary', assessment.summary]];
   if (assessment.partial_score) {
-    const partial = document.createElement('p');
     const { assessed_criteria, evidence_coverage } = assessment.partial_score;
-    partial.textContent = assessment.score_version === '2.0'
+    const partial = assessment.score_version === '2.0'
       ? `${assessed_criteria} quote-backed criteria (${evidence_coverage.toFixed(2)}% weighted coverage). Unassessed criteria earn no points.`
       : `Partial score uses ${assessed_criteria} quote-backed criteria (${evidence_coverage.toFixed(2)}% weighted coverage).`;
-    details.append(partial);
+    overview.push(['Partial scoring', partial]);
   }
   if (assessment.score_status === 'insufficient_evidence_coverage' && assessment.scoring_thresholds) {
-    const thresholds = document.createElement('p');
     const { minimum_overall_coverage, minimum_group_coverage } = assessment.scoring_thresholds;
-    thresholds.textContent = `A full score requires ${minimum_overall_coverage * 100}% weighted coverage and ${minimum_group_coverage * 100}% in each rubric group.`;
-    details.append(thresholds);
+    overview.push(['Full score requirements', `${minimum_overall_coverage * 100}% weighted coverage and ${minimum_group_coverage * 100}% in each rubric group.`]);
   }
   const labels = {
     soul: 'Soul',
@@ -38,33 +82,31 @@ function renderEthics(assessment) {
     passionit: 'PASSIONIT',
     frameworks: 'Civilizational, Religious and Secular Frameworks',
   };
-  if (assessment.score_breakdown) {
-    const coverage = document.createElement('p');
-    coverage.textContent = `Weighted evidence coverage ${assessment.evidence_coverage.toFixed(2)}%`;
-    const scores = document.createElement('ul');
-    for (const [group, breakdown] of Object.entries(assessment.score_breakdown)) {
-      const item = document.createElement('li');
-      const score = breakdown.score === null ? 'Unassessed' : `${breakdown.score.toFixed(2)} / 100`;
-      item.textContent = `${labels[group]} · ${score} (${breakdown.assessed_criteria}/${breakdown.total_criteria} assessed)`;
-      scores.append(item);
-    }
-    details.append(coverage, scores);
+  if (typeof assessment.evidence_coverage === 'number') {
+    overview.push(['Weighted evidence coverage', `${assessment.evidence_coverage.toFixed(2)}%`]);
   }
   if (assessment.score_version) {
-    const version = document.createElement('p');
-    version.textContent = `Scoring version ${assessment.score_version}`;
-    details.append(version);
+    overview.push(['Scoring version', assessment.score_version]);
+  }
+  details.append(heading, renderEthicsTable('Assessment summary', ['Measure', 'Result'], overview));
+  if (assessment.score_breakdown) {
+    const rows = Object.entries(assessment.score_breakdown).map(([group, breakdown]) => [
+      labels[group] || group,
+      typeof breakdown.score === 'number' ? `${breakdown.score.toFixed(2)} / 100` : 'Unassessed',
+      `${breakdown.assessed_criteria} / ${breakdown.total_criteria}`,
+    ]);
+    details.append(renderEthicsTable('Rubric group scores', ['Rubric group', 'Score', 'Criteria assessed'], rows));
   }
   const groups = Object.entries(assessment.dimensions || {}).filter(([, findings]) => Object.keys(findings).length);
   if (!groups.length) return details;
   const criteria = document.createElement('details');
+  criteria.className = 'ethics-criteria';
+  preserveDisclosure(criteria, state, 'criteria');
   const criteriaHeading = document.createElement('summary');
   criteriaHeading.textContent = 'Criterion details';
   criteria.append(criteriaHeading);
   for (const [group, findings] of groups) {
-    const title = document.createElement('h4');
-    title.textContent = labels[group];
-    const list = document.createElement('ul');
+    const rows = [];
     for (const [criterion, finding] of Object.entries(findings)) {
       const breakdown = assessment.score_breakdown?.[group];
       const scored = breakdown?.criteria?.[criterion];
@@ -77,17 +119,16 @@ function renderEthics(assessment) {
       } else if (scored?.exclusion_reason && scored.exclusion_reason !== finding.status) {
         scoreDetail = `Excluded: ${scored.exclusion_reason.replaceAll('_', ' ')}`;
       }
-      const item = document.createElement('li');
-      item.textContent = [
+      rows.push([
         criterion.replaceAll('_', ' '),
         finding.status.replaceAll('_', ' '),
         scoreDetail,
         finding.rationale,
-        ...finding.supporting_quotes.map(quote => '\u201c' + quote + '\u201d'),
-      ].filter(Boolean).join(' \u00b7 ');
-      list.append(item);
+        (finding.supporting_quotes || []).map(quote => '\u201c' + quote + '\u201d').join('\n'),
+      ]);
     }
-    criteria.append(title, list);
+    criteria.append(renderEthicsTable(labels[group] || group,
+      ['Criterion', 'Status', 'Score', 'Rationale', 'Supporting quotes'], rows, 'ethics-criterion-table'));
   }
   details.append(criteria);
   return details;
@@ -96,8 +137,7 @@ function renderEthics(assessment) {
 function renderDecisionTrail(trail, assessment, state = {}) {
   const details = document.createElement('details');
   details.className = 'decision-trail';
-  details.open = Boolean(state.open);
-  details.ontoggle = () => { state.open = details.open; };
+  preserveDisclosure(details, state, 'trail');
   const heading = document.createElement('summary');
   heading.textContent = 'Decision Trail';
   if (typeof assessment?.ethical_score === 'number') {
@@ -194,10 +234,7 @@ function renderDecisionTrail(trail, assessment, state = {}) {
     }
   }
   if (assessment) {
-    const scores = renderEthics(assessment);
-    if (state.scoresOpen != null) scores.open = state.scoresOpen;
-    scores.ontoggle = () => { state.scoresOpen = scores.open; };
-    details.append(scores);
+    details.append(renderEthics(assessment, state));
   }
   return details;
 }

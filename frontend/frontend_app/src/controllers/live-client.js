@@ -6,14 +6,16 @@ export function mountLive(root) {
   const conversation = root.querySelector('#conversation');
   const empty = root.querySelector('#live-empty');
   const events = new Map();
-  const decisionTrailState = new Map();
+  const disclosureState = new Map();
   let socket;
   let closed = false;
   let reconnectTimer;
 
+  const eventKey = event => event.event_id || `${event.mic_id}:${event.type}:${event.timestamp}:${event.text}`;
+
   function receive(event) {
     if (![1, 2].includes(event.mic_id)) return;
-    const key = event.event_id || `${event.mic_id}:${event.type}:${event.timestamp}:${event.text}`;
+    const key = eventKey(event);
     const previous = events.get(key);
     if (previous?.type === 'transcript.final' || previous?.type === 'transcript.discarded') return;
     if (event.type === 'transcript.partial' && previous?.revision > event.revision) return;
@@ -43,9 +45,10 @@ export function mountLive(root) {
         row.append(pending);
       }
       for (const analysis of matches) {
+        const key = eventKey(analysis);
+        const state = disclosureState.get(key) || {};
+        if (analysis.decision_trail || analysis.ethical_evaluation) disclosureState.set(key, state);
         if (analysis.decision_trail) {
-          const state = decisionTrailState.get(event.event_id) || {};
-          decisionTrailState.set(event.event_id, state);
           row.append(renderDecisionTrail(analysis.decision_trail, analysis.ethical_evaluation, state));
         }
         if (analysis.type !== 'ethics.assessed' && analysis.text?.trim()) {
@@ -60,7 +63,7 @@ export function mountLive(root) {
           }
         }
         if (analysis.ethical_evaluation && !analysis.decision_trail) {
-          row.append(renderEthics(analysis.ethical_evaluation));
+          row.append(renderEthics(analysis.ethical_evaluation, state));
         }
       }
       return row;

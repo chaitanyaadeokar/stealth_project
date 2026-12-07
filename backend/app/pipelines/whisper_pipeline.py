@@ -1,8 +1,10 @@
 """Faster-Whisper adapter for revisable live transcripts."""
 
 import asyncio
+import io
 import logging
 import threading
+import wave
 from collections.abc import Awaitable, Callable
 from typing import Any
 from datetime import datetime, timezone
@@ -10,6 +12,7 @@ from math import isfinite
 from uuid import uuid4
 
 import numpy as np
+from openai import APIError, AsyncOpenAI
 
 import live_whisper_diarize as live_whisper
 from backend.app.core.config import Settings
@@ -61,6 +64,8 @@ class WhisperPipeline(Pipeline):
         self._publish_event: Callable[[LiveEvent], Awaitable[None]] | None = None
         self._analysis_tasks: set[asyncio.Task[None]] = set()
         self._final_handler = None
+        self.language = "local"
+        self._groq_audio = None
 
     def set_final_handler(self, handler) -> None:
         self._final_handler = handler
@@ -71,6 +76,8 @@ class WhisperPipeline(Pipeline):
         self._publish_event = callback
 
     async def process(self, chunk: Any) -> list[LiveEvent]:
+        if self.language != "local":
+            return []
         if self._utterance_timestamp is None:
             self._utterance_timestamp = datetime.now(timezone.utc)
         text = await self._decode(chunk, beam_size=1)
@@ -84,7 +91,16 @@ class WhisperPipeline(Pipeline):
         if self._utterance_timestamp is None:
             self._utterance_timestamp = datetime.now(timezone.utc)
         try:
-            text = await self._decode(chunk, self._settings.whisper_final_beam_size)
+            if self.language == "local":
+                text = await self._decode(chunk, self._settings.whisper_final_beam_size)
+            else:
+                text = await self._decode_groq(chunk)
+        except APIError as error:
+            logger.warning("stage=groq_transcription_failed mic_id=%s error=%s",
+                           self._microphone_id, type(error).__name__)
+            return [*await self.discard_pending(), self._event(
+                "error", "Groq transcription failed. Try speaking again or select Current behavior."
+            )]
         except Exception:
             logger.exception(
                 "stage=final_decode_failed mic_id=%s utterance_id=%s",
@@ -96,6 +112,32 @@ class WhisperPipeline(Pipeline):
         event = self._transcript_event("transcript.final", text)
         self._reset()
         return [event]
+
+    async def _decode_groq(self, chunk: bytes) -> str:
+        if self._groq_audio is None:
+            self._groq_audio = AsyncOpenAI(
+                api_key=self._settings.groq_api_key,
+                base_url="https://api.groq.com/openai/v1",
+                timeout=15.0,
+                max_retries=0,
+            )
+        samples = np.frombuffer(chunk, dtype="<f4")
+        pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as recording:
+            recording.setparams((1, 2, self._settings.audio_sample_rate, 0, "NONE", "not compressed"))
+            recording.writeframes(pcm.tobytes())
+        options = {} if self.language in {"auto", "hinglish"} else {"language": self.language}
+        result = await self._groq_audio.audio.transcriptions.create(
+            file=("recording.wav", audio.getvalue(), "audio/wav"),
+            model="whisper-large-v3-turbo",
+            temperature=0,
+            **options,
+        )
+        text = result.text.strip()
+        if self.language == "hinglish":
+            text = live_whisper.devanagari_to_hinglish(text)
+        return text if any(character.isalnum() for character in text) else ""
 
     async def discard_pending(self) -> list[LiveEvent]:
         logger.debug(
@@ -216,6 +258,8 @@ class WhisperPipeline(Pipeline):
         )
 
     async def shutdown(self) -> None:
+        if self._groq_audio is not None:
+            await self._groq_audio.close()
         for task in list(self._analysis_tasks):
             task.cancel()
         if self._analysis_tasks:
