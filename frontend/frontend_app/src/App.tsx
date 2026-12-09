@@ -3,6 +3,10 @@ import { mountMicrophone } from './controllers/mic-client.js'
 import { mountLive } from './controllers/live-client.js'
 import { mountMemory } from './controllers/memory-client.js'
 import './App.css'
+import StudioCompanion from './components/StudioCompanion'
+import PanelistPage from './components/PanelistPage'
+import DashboardIllustration from './components/DashboardIllustration'
+import './Presentation.css'
 
 type IconName = 'mic' | 'grid' | 'conversation' | 'arrow' | 'spark' | 'memory' | 'sliders' | 'refresh' | 'check'
 function Icon({ name, className = '' }: { name: IconName; className?: string }) {
@@ -21,24 +25,28 @@ function Icon({ name, className = '' }: { name: IconName; className?: string }) 
 }
 
 function Selection() {
-  return <>
-    <section className="hero">
-      <p className="eyebrow">Your recording workspace</p><h1>Choose your microphone</h1>
-      <p>Two perspectives. One conversation. Select your input to get started.</p>
+  return <div className="dashboard-home">
+    <section className="welcome-banner" aria-labelledby="welcome-title">
+      <div className="hero"><p className="eyebrow">A little perspective. A better conversation.</p><h1 id="welcome-title">Good conversations<br />start here.</h1>
+        <p>Bring your ideas. Choose a speaker input, start the conversation, and let Ari follow along with useful context.</p>
+        <div className="welcome-actions"><a className="button button-primary" href="#speaker-choices">Join the studio<Icon name="arrow" /></a><a className="welcome-secondary" href="/live">Just following along?<Icon name="arrow" /></a></div>
+        <div className="welcome-capabilities"><span><Icon name="conversation" />Live transcription</span><span><Icon name="spark" />Ethical insights</span><span><Icon name="memory" />Shared context</span></div>
+      </div>
+      <div className="welcome-host welcome-podcast-scene"><DashboardIllustration /></div>
     </section>
-    <div className="section-heading"><h2>Join the studio</h2><span className="quiet-label">2 speaker inputs</span></div>
-    <section className="mic-grid" aria-label="Choose a speaker input">{[1, 2].map(id => <a className={`mic-card speaker-${id}`} href={`/mic/${id}`} key={id}>
+    <div className="section-heading speaker-section-heading"><div><p className="eyebrow">Your seat at the table</p><h2>Choose your microphone</h2></div><span className="quiet-label">One speaker per input</span></div>
+    <section className="mic-grid" id="speaker-choices" aria-label="Choose a speaker input">{[1, 2].map(id => <a className={`mic-card speaker-${id}`} href={`/mic/${id}`} key={id}>
       <div className="card-top"><span className="icon-tile"><Icon name="mic" /></span><span className="speaker-tag">SPEAKER 0{id}</span></div>
-      <h2>Microphone {id}</h2><p>Join as the {id === 1 ? 'first' : 'second'} speaker. Your own audio input, with a shared conversation view.</p>
-      <div className="card-bottom"><span>Enter studio</span><Icon name="arrow" /></div>
+      <h2>Microphone {id}</h2><p>{id === 1 ? 'Take the first seat and bring your point of view.' : 'Join the second seat and add another perspective.'}</p>
+      <div className="card-bottom"><span>Join as Speaker {id}</span><Icon name="arrow" /></div>
     </a>)}</section>
-    <a className="overview-link" href="/live"><span className="overview-icon"><Icon name="conversation" /></span><span><strong>Follow the conversation</strong><span>View both speakers, AI comments, and session memory in one place.</span></span><Icon name="arrow" /></a>
-    <section className="workflow" aria-label="How the studio works">
-      <div><span className="step-number">01</span><h3>Connect your input</h3><p>Choose a microphone and allow audio access when you start.</p></div>
-      <div><span className="step-number">02</span><h3>Speak naturally</h3><p>Follow the live transcript as your conversation develops.</p></div>
-      <div><span className="step-number">03</span><h3>Explore the context</h3><p>Review AI comments, ethical assessments, and shared memory.</p></div>
+    <section className="studio-destinations" aria-label="Explore your studio">
+      <a className="overview-link" href="/live"><span className="overview-icon"><Icon name="conversation" /></span><span><strong>The shared conversation</strong><span>Both speakers. One chronological feed.</span></span><Icon name="arrow" /></a>
+      <a className="destination-card destination-insights" href="/live?view=panelist"><span className="overview-icon"><Icon name="spark" /></span><span><strong>A perspective from Ari</strong><span>AI comments, assessments, and evidence.</span></span><Icon name="arrow" /></a>
+      <a className="destination-card destination-memory" href="/live?view=memory"><span className="overview-icon"><Icon name="memory" /></span><span><strong>Context that connects</strong><span>Explore short-term and long-term memory.</span></span><Icon name="arrow" /></a>
     </section>
-  </>
+    <section className="workflow" aria-label="How the studio works"><div><span className="step-number">01</span><h3>Make yourself heard</h3><p>Select your audio device and language, then start when you are ready.</p></div><div><span className="step-number">02</span><h3>Let the discussion flow</h3><p>Speak naturally and follow the transcript as your ideas develop.</p></div><div><span className="step-number">03</span><h3>Look a little deeper</h3><p>Read the AI perspective and open the existing evaluation tables for the details.</p></div></section>
+  </div>
 }
 
 const transcriptionLanguages = [
@@ -57,7 +65,7 @@ function Microphone({ id }: { id: number }) {
   }, [id])
   return <div ref={root} className={`microphone-workspace speaker-${id}`}>
     <section className="hero"><p className="eyebrow">Recording studio <span className="breadcrumb-separator">/</span> Speaker 0{id}</p>
-      <h1>Microphone {id}</h1><p>Your space to speak. Capture audio and follow the conversation as it happens.</p>
+      <h1>Microphone {id}</h1><p>Choose your input, start recording, and follow your words and AI comments below.</p>
     </section>
     <section className="status-card" aria-label="Microphone controls">
       <div className="control-heading"><div className="control-title"><span className="icon-tile"><Icon name="mic" /></span><div><h2>Audio input</h2><p>Manage your microphone and recording mode.</p></div></div>
@@ -133,18 +141,20 @@ function App() {
   const path = window.location.pathname.replace(/\/$/, '') || '/'
   const mic = /^\/mic\/([12])$/.exec(path)
   const isLive = path === '/live'
+  const isPanelist = isLive && new URLSearchParams(window.location.search).get('view') === 'panelist'
   const isMemory = isLive && new URLSearchParams(window.location.search).get('view') === 'memory'
-  const title = mic ? `Microphone ${mic[1]}` : isMemory ? 'System memory' : isLive ? 'Both microphones' : 'Choose your microphone'
+  const title = isPanelist ? 'AI panelist' : mic ? `Microphone ${mic[1]}` : isMemory ? 'System memory' : isLive ? 'Both microphones' : 'Choose your microphone'
   useEffect(() => { document.title = `${title} - Podcast Studio` }, [title])
-  return <div className="app-layout">
+  return <div className={`app-layout presentation-app${isPanelist ? ' panelist-layout' : ''}`} >
     <a href="#workspace" className="skip-link">Skip to workspace</a>
     <header className="app-header"><div className="header-inner"><a className="brand" href="/" aria-label="Podcast Studio home"><span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>Podcast<span className="brand-light">Studio</span></a>
-      <nav aria-label="Main navigation"><a href="/" aria-current={!isLive ? 'page' : undefined}><Icon name="grid" />Studio</a><a href="/live" aria-current={isLive && !isMemory ? 'page' : undefined}><Icon name="conversation" />Conversation</a></nav>
-      <span className="workspace-label"><span />Two-speaker workspace</span>
+      <nav aria-label="Main navigation"><a href="/" target={mic ? '_blank' : undefined} rel="noopener" aria-current={path === '/' ? 'page' : undefined}><Icon name="grid" />Studio</a><a href="/live" target={mic ? '_blank' : undefined} rel="noopener" title={mic ? 'Opens in a new tab to keep your microphone recording' : undefined} aria-current={isLive && !isMemory && !isPanelist ? 'page' : undefined}><Icon name="conversation" />Conversation</a><a href="/live?view=panelist" target={mic ? '_blank' : undefined} rel="noopener" title={mic ? 'Opens in a new tab to keep your microphone recording' : undefined} aria-current={isPanelist ? 'page' : undefined}><Icon name="spark" />AI panelist</a><a href="/live?view=memory" target={mic ? '_blank' : undefined} rel="noopener" aria-current={isMemory ? 'page' : undefined}><Icon name="memory" />Memory</a></nav>
+      <span className="workspace-label"><span />Your discussion studio</span>
     </div></header>
     <main className="shell" id="workspace">
-      {mic ? <Microphone id={Number(mic[1])} /> : isMemory ? <Memory /> : isLive ? <Live /> : path === '/' ? <Selection /> : <section className="hero"><h1>Page not found</h1><a className="back" href="/">Choose your microphone</a></section>}
+      {isPanelist ? <PanelistPage /> : mic ? <Microphone id={Number(mic[1])} /> : isMemory ? <Memory /> : isLive ? <Live /> : path === '/' ? <Selection /> : <section className="hero"><h1>Page not found</h1><a className="back" href="/">Choose your microphone</a></section>}
     </main>
+    {!isPanelist && <StudioCompanion />}
     <footer className="app-footer"><span>Podcast Studio</span><span>Real-time transcription. Thoughtful conversation.</span></footer>
   </div>
 }

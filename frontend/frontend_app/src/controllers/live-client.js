@@ -20,6 +20,11 @@ export function mountLive(root) {
     if (previous?.type === 'transcript.final' || previous?.type === 'transcript.discarded') return;
     if (event.type === 'transcript.partial' && previous?.revision > event.revision) return;
     events.set(key, event);
+    if (event.type === 'reasoning' && event.text?.trim()
+      && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('podcast:comment', { detail: event }));
+    }
+
   }
 
   function render() {

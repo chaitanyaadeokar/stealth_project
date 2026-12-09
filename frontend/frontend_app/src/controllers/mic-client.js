@@ -143,6 +143,11 @@ export function mountMicrophone(root, mic) {
   }
   function addEvent(event) {
     if (disposed) return;
+    if (event.type === 'reasoning' && event.text?.trim()
+      && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('podcast:comment', { detail: event }));
+    }
+
     if (event.type === 'error') return showError(new Error(event.text));
     if (event.type === 'status') { $('#connection').textContent = event.text; return; }
     const assessment = event.ethical_evaluation;

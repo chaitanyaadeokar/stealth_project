@@ -1,0 +1,21 @@
+// Local product help only. No model, live-feed, or microphone requests.
+export const studioFaq = [
+  { question: 'How do I start a conversation?', keywords: ['start', 'begin', 'record', 'microphone', 'mic', 'permission', 'audio'], answer: 'Choose Microphone 1 or Microphone 2 on the Studio page. On your microphone page, select your input and language, press Start microphone, and allow browser microphone access. Use Mute or Stop when needed.' },
+  { question: 'How do both speakers join?', keywords: ['both', 'two', 'speaker', 'speakers', 'second', 'simultaneously', 'share', 'link'], answer: 'Each speaker opens a different microphone page: Microphone 1 for one person and Microphone 2 for the other. Keep both recording tabs open. Open Conversation to follow both speakers together in timestamp order.' },
+  { question: 'Where can I read the results?', keywords: ['result', 'results', 'transcript', 'transcription', 'comment', 'comments', 'conversation', 'words'], answer: 'Your microphone page shows its transcript and AI comments. Conversation combines both speakers in time order, with analysis attached to the relevant turn. Live transcript drafts may change before a turn is finalized.' },
+  { question: 'What does the AI panelist do?', keywords: ['panelist', 'ari', 'avatar', 'thinking', 'listening', 'responding', 'analysis'], answer: 'The AI panelist follows the shared conversation and presents the system comments and ethical insights. The listening, analyzing, and responding states reflect processing events. This page does not record audio; keep the microphone tabs open.' },
+  { question: 'How do ethical scores work?', keywords: ['ethical', 'ethics', 'score', 'scores', 'scoring', 'evaluation', 'criteria', 'assessment', 'evidence'], answer: 'Expand an ethical evaluation to read its score, evidence coverage, quoted evidence, and criterion details. Points depend on supported rubric criteria. Unassessed criteria earn no points; insufficient evidence or a timeout can make a score unavailable. A score is an assessment of the spoken evidence, not a judgment of a person.' },
+  { question: 'Where can I see session memory?', keywords: ['memory', 'short', 'long', 'context', 'stored', 'storage'], answer: 'Open Memory in the navigation. Short-term memory shows recent conversation context; long-term memory shows stored records available to the session. Use Refresh to request an update. If a store is unavailable, the inspector shows its current status.' },
+  { question: 'How do I change the language or input?', keywords: ['language', 'languages', 'input', 'device', 'select', 'change'], answer: 'Use the audio input and transcription language selectors on your microphone page. Choose the input that belongs to that speaker. The available transcription modes are listed in the language selector.' },
+  { question: 'Why is a microphone not connecting?', keywords: ['connect', 'connecting', 'connection', 'server', 'error', 'unavailable', 'working', 'broken', 'https', 'ngrok'], answer: 'Check that the backend is running and that you opened the correct app URL. Allow microphone access in your browser and use HTTPS for a public link. Keep each speaker on a different microphone page. Check the connection status and any error message on that page.' },
+]
+
+export function answerStudioQuestion(question) {
+  const text = String(question || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  if (/^(hi|hello|hey|help|thanks|thank you)$/.test(text)) return 'Hi! I can help with recording, speaker setup, transcripts, ethical scores, the AI panelist, and session memory. Choose a question below or ask how a feature works.'
+  const exact = studioFaq.find(item => item.question.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === text)
+  if (exact) return exact.answer
+  const words = new Set(text.split(' '))
+  const match = studioFaq.map(item => ({ item, score: item.keywords.filter(word => words.has(word)).length })).sort((a, b) => b.score - a.score)[0]
+  return match?.score ? match.item.answer : 'I can help with how this studio works: microphones, conversation results, the AI panelist, ethical evaluations, and memory. Try asking "How do both speakers join?" or choose a question below.'
+}
